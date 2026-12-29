@@ -1,5 +1,5 @@
 use crate::db::Database;
-use crate::models::{AnnotationUpdate, CreateBlockRuleRequest, JobFilter};
+use crate::models::{AnnotationUpdate, CreateBlockRuleRequest, JobFilter, UpsertProfileRequest};
 use crate::slop::{extract_job_array, parse_jobs_from_file};
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -205,6 +205,7 @@ fn tool_definitions() -> Value {
                     "q": { "type": "string" },
                     "status": { "type": "string", "enum": ["nuevo", "guardado", "aplicado", "slop_auto", "descartado", "all"] },
                     "country": { "type": "string" },
+                    "city": { "type": "string" },
                     "location": { "type": "string" },
                     "work_mode": { "type": "string", "enum": ["all", "remoto", "hibrido", "presencial", "no_especificado"] },
                     "job_type": { "type": "string" },
@@ -242,6 +243,32 @@ fn tool_definitions() -> Value {
                     "id": { "type": "integer", "description": "ID de regla para action='delete'." }
                 },
                 "required": ["action"]
+            }
+        },
+        {
+            "name": "get_candidate_profiles",
+            "description": "Obtiene la hoja de vida base estructurada en formato ATS, la evaluación conceptual de paradigmas y todos los perfiles profesionales guardados por el usuario para orientar búsquedas precisas.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "save_candidate_profile",
+            "description": "Crea un nuevo perfil profesional accionable (con roles objetivo, queries de búsqueda, país, ciudad, modalidad y skills) para el usuario.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "tagline": { "type": "string" },
+                    "summary": { "type": "string" },
+                    "target_roles": { "type": "array", "items": { "type": "string" } },
+                    "search_queries": { "type": "array", "items": { "type": "string" } },
+                    "preferred_country": { "type": "string" },
+                    "preferred_city": { "type": "string" },
+                    "preferred_work_mode": { "type": "string" },
+                    "core_skills": { "type": "array", "items": { "type": "string" } },
+                    "paradigms": { "type": "array", "items": { "type": "string" } },
+                    "is_primary": { "type": "boolean" }
+                },
+                "required": ["name"]
             }
         }
     ])
@@ -346,6 +373,16 @@ fn dispatch_tool(db: &Database, name: &str, args: &Value) -> Result<Value> {
                 }
                 _ => Err(anyhow!("action desconocida: {}", action)),
             }
+        }
+        "get_candidate_profiles" => {
+            let candidate = db.get_candidate()?;
+            let profiles = db.list_profiles()?;
+            Ok(json!({ "candidate": candidate, "profiles": profiles }))
+        }
+        "save_candidate_profile" => {
+            let req: UpsertProfileRequest = serde_json::from_value(args.clone())?;
+            let saved = db.create_profile(&req)?;
+            Ok(serde_json::to_value(saved)?)
         }
         _ => Err(anyhow!("Herramienta desconocida: {}", name)),
     }

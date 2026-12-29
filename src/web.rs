@@ -4,6 +4,7 @@ use crate::jobspy_client::{run_jobspy_scrape, ScrapeRequest};
 use crate::models::{
     BulkStatusRequest, CreateBlockRuleRequest, JobFilter, UpdateJobRequest,
 };
+use crate::web_career::career_routes;
 use anyhow::Result;
 use axum::{
     extract::{Path, Query, State},
@@ -73,7 +74,8 @@ pub async fn start_server(db: Database, host: String, port: u16) -> Result<()> {
         .route("/blocklist", post(api_add_block_rule))
         .route("/blocklist/{id}", delete(api_delete_block_rule))
         .route("/runs", get(api_list_runs))
-        .route("/runs/{id}", delete(api_delete_run));
+        .route("/runs/{id}", delete(api_delete_run))
+        .merge(career_routes());
 
     let app = Router::new()
         .nest("/api", api)

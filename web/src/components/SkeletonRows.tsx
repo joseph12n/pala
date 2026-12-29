@@ -1,45 +1,25 @@
-interface SkeletonRowsProps {
-  count?: number;
-}
-
-export function SkeletonRows({ count = 6 }: SkeletonRowsProps) {
+export function SkeletonRows({ count = 6 }: { count?: number }) {
   return (
-    <div aria-busy="true" aria-label="Cargando resultados">
+    <div className="feed-list" aria-busy="true" aria-label="Cargando resultados">
       {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className="skeleton-row">
-          <div className="row-check">
-            <div className="skel" style={{ width: 15, height: 15 }} />
-          </div>
-          <div className="skel" style={{ width: 48, height: 42 }} />
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div
-              className="skel"
-              style={{ width: `${55 + ((i * 13) % 30)}%`, height: 16 }}
-            />
-            <div
-              className="skel"
-              style={{ width: `${35 + ((i * 17) % 25)}%`, height: 12 }}
-            />
-            <div style={{ display: "flex", gap: 6 }}>
-              <div className="skel" style={{ width: 84, height: 20 }} />
-              <div className="skel" style={{ width: 64, height: 20 }} />
-              <div className="skel" style={{ width: 96, height: 20 }} />
+        <div
+          key={i}
+          className="feed-row"
+          style={{ cursor: "default", pointerEvents: "none" }}
+        >
+          <div className="skel" style={{ width: 15, height: 15, marginTop: 6 }} />
+          <div className="skel" style={{ width: 38, height: 28 }} />
+          <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+            <div className="skel" style={{ width: `${52 + ((i * 11) % 30)}%`, height: 17 }} />
+            <div className="skel" style={{ width: `${38 + ((i * 15) % 24)}%`, height: 13 }} />
+            <div style={{ display: "flex", gap: 8 }}>
+              <div className="skel" style={{ width: 82, height: 20 }} />
+              <div className="skel" style={{ width: 68, height: 20 }} />
             </div>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-            <div className="skel" style={{ width: 92, height: 13 }} />
-            <div className="skel" style={{ width: 68, height: 19 }} />
-          </div>
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "flex-end",
-              gap: 7,
-            }}
-          >
-            <div className="skel" style={{ width: 112, height: 28 }} />
-            <div className="skel" style={{ width: 128, height: 26 }} />
+          <div className="feed-actions">
+            <div className="skel" style={{ width: 108, height: 30 }} />
+            <div className="skel" style={{ width: 92, height: 26 }} />
           </div>
         </div>
       ))}
