@@ -134,13 +134,14 @@ export function App() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
-  // Live scraping state
+  // Live scraping state (default 14 days = 336h so non-software careers get rich coverage)
   const [scrapeSites, setScrapeSites] = useState<string[]>(["indeed", "linkedin"]);
-  const [scrapeHoursOld, setScrapeHoursOld] = useState<number>(72);
+  const [scrapeHoursOld, setScrapeHoursOld] = useState<number>(336);
   const [scrapeResultsWanted, setScrapeResultsWanted] = useState<number>(15);
   const [scrapeFetchDesc, setScrapeFetchDesc] = useState<boolean>(false);
   const [activeTask, setActiveTask] = useState<ScrapeTaskStatus | null>(null);
   const [lastScrapeResult, setLastScrapeResult] = useState<ScrapeResponse | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   // Selection & drawer state
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -150,6 +151,7 @@ export function App() {
   const [translating, setTranslating] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const reqSeqRef = useRef(0);
 
   const activeProfile = useMemo(
     () => profiles.find((p) => p.id === activeProfileId) ?? null,
@@ -201,6 +203,7 @@ export function App() {
   }, [q]);
 
   const loadExplore = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     const homeCountry = settings?.home_country ?? "";
     const params = {
@@ -231,15 +234,21 @@ export function App() {
         fetchFacets(params),
         fetchJobs(params),
       ]);
+      // Discard out-of-order stale responses
+      if (seq !== reqSeqRef.current) return;
       setStats(statsRes);
       setFacets(facetsRes);
       setData(jobsRes);
       setSelectedIds([]);
       setFocusedIndex(jobsRes.items.length > 0 ? 0 : -1);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Error cargando ofertas");
+      if (seq === reqSeqRef.current) {
+        toast.error(err instanceof Error ? err.message : "Error cargando ofertas");
+      }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [
     debouncedQ,
@@ -262,6 +271,7 @@ export function App() {
     sort,
     page,
     pageSize,
+    refreshTick,
   ]);
 
   useEffect(() => {
@@ -287,11 +297,13 @@ export function App() {
             setQ("");
             setDebouncedQ("");
             setPage(1);
+            setRefreshTick((t) => t + 1);
             toast.success(
-              `Corrida #${next.result.run_id}: ${next.result.inserted} nuevas · ${next.result.quarantined} en cuarentena`
+              `Corrida #${next.result.run_id}: ${next.result.inserted} nuevas · ${next.result.updated} actualizadas · ${next.result.quarantined} en cuarentena`
             );
+          } else {
+            setRefreshTick((t) => t + 1);
           }
-          await loadExplore();
         } else if (next.phase === "error") {
           setActiveTask(null);
           toast.error(next.error || next.message || "Error consultando portales");
