@@ -277,6 +277,33 @@ async fn api_scrape_start(
         match join_res {
             Ok(Ok(outcome)) => {
                 let mut all_jobs = outcome.jobs;
+
+                // Automatic freshness fallback: for non-software or niche professions (multimedia,
+                // diseño, arquitectura, música, oficios, ingeniería industrial/mecánica), a narrow
+                // hours_old window (e.g. 72h) can return very few results. If < 8 jobs returned,
+                // automatically widen once without hours_old so the user gets real coverage.
+                if all_jobs.len() < 8 && req_bg.hours_old.unwrap_or(0) > 0 {
+                    if let Ok(mut map) = state_bg.tasks.lock() {
+                        if let Some(t) = map.get_mut(&tid_bg) {
+                            t.phase = "scraping".to_string();
+                            t.message = format!(
+                                "Pocas vacantes recientes ({}); ampliando ventana de fechas para \"{}\"...",
+                                all_jobs.len(),
+                                req_bg.search_term.trim()
+                            );
+                            t.elapsed_ms = now_ms().saturating_sub(t.started_at_ms);
+                        }
+                    }
+                    let mut widened = req_bg.clone();
+                    widened.hours_old = None;
+                    if let Ok(Ok(wide_out)) =
+                        tokio::task::spawn_blocking(move || run_jobspy_scrape(&widened, |_, _| {}))
+                            .await
+                    {
+                        all_jobs.extend(wide_out.jobs);
+                    }
+                }
+
                 let mut intl_added: usize = 0;
 
                 // Optional Pass 2: Multi-country remote hubs (strictly keeping ONLY remote offers!)
@@ -329,7 +356,8 @@ async fn api_scrape_start(
                             job_type: req_bg.job_type.clone(),
                             site_name: Some(vec!["indeed".to_string()]),
                             is_remote: Some(true),
-                            hours_old: req_bg.hours_old,
+                            // Use at least 14 days (336h) for international remote hubs so non-software roles appear
+                            hours_old: Some(req_bg.hours_old.unwrap_or(336).max(336)),
                             results_wanted: Some(8),
                             fetch_description: Some(false),
                             include_international_remote: Some(false),

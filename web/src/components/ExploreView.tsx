@@ -255,8 +255,9 @@ export function ExploreView(props: ExploreViewProps) {
         <div>
           <h1 className="page-title">Explorar ofertas</h1>
           <p className="page-subtitle">
-            {counts?.nuevo ?? 0} activas · {counts?.with_direct_url ?? 0} con enlace directo ·{" "}
-            {counts?.with_salary ?? 0} con salario · {counts?.slop_auto ?? 0} filtradas en cuarentena
+            Mostrando <strong className="mono">{data.total}</strong> con los filtros actuales ·{" "}
+            {counts?.nuevo ?? 0} en bandeja · {counts?.with_direct_url ?? 0} enlace directo ·{" "}
+            {counts?.with_salary ?? 0} con salario
           </p>
         </div>
 
@@ -748,14 +749,15 @@ export function ExploreView(props: ExploreViewProps) {
       {/* Live scrape progress */}
       {activeTask && <ScrapeProgress task={activeTask} />}
 
-      {/* Last scrape summary */}
-      {lastScrapeResult && !activeTask && (
+      {/* Last scrape summary / Single-run isolation indicator */}
+      {runId !== null && !activeTask && (
         <div
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
             gap: 10,
+            flexWrap: "wrap",
             padding: "10px 14px",
             borderRadius: "var(--radius-sm)",
             background: "var(--sage-bg)",
@@ -764,19 +766,25 @@ export function ExploreView(props: ExploreViewProps) {
           }}
         >
           <span>
-            Corrida <strong className="mono">#{lastScrapeResult.run_id}</strong> (
-            {lastScrapeResult.label}):{" "}
-            <strong className="mono">{lastScrapeResult.inserted}</strong> nuevas ·{" "}
-            <strong className="mono">{lastScrapeResult.updated}</strong> duplicadas ·{" "}
-            <strong className="mono">{lastScrapeResult.quarantined}</strong> en cuarentena.
+            Viendo solo la búsqueda{" "}
+            <strong>
+              #{runId} · {runs.find((r) => r.id === runId)?.label ?? "Reciente"}
+            </strong>{" "}
+            (<strong className="mono">{data.total}</strong> ofertas visibles
+            {lastScrapeResult && lastScrapeResult.run_id === runId
+              ? ` · ${lastScrapeResult.inserted} nuevas, ${lastScrapeResult.updated} actualizadas`
+              : ""}
+            ).
           </span>
           <button
             type="button"
-            className="btn btn-icon btn-ghost btn-sm"
-            style={{ color: "inherit" }}
-            onClick={props.onDismissLastScrape}
+            className="btn btn-sm"
+            onClick={() => {
+              props.onRunChange(null);
+              props.onDismissLastScrape();
+            }}
           >
-            <X size={13} />
+            Ver todas las ofertas ({counts?.nuevo ?? 0})
           </button>
         </div>
       )}
