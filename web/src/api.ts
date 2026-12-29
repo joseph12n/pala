@@ -1,11 +1,13 @@
 import type {
   BlockRule,
+  CountryInfo,
+  FacetsResponse,
   JobDetail,
   JobQueryParams,
   JobStatus,
   PaginatedJobs,
   ScrapeRequest,
-  ScrapeResponse,
+  ScrapeTaskStatus,
   StatsResponse,
 } from "./types";
 
@@ -30,22 +32,49 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+function buildFilterSearchParams(params: JobQueryParams): URLSearchParams {
+  const sp = new URLSearchParams();
+  if (params.q && params.q.trim()) sp.set("q", params.q.trim());
+  if (params.status) sp.set("status", params.status);
+  if (params.country && params.country !== "all") sp.set("country", params.country);
+  if (params.location && params.location.trim()) sp.set("location", params.location.trim());
+  if (params.work_mode && params.work_mode !== "all") sp.set("work_mode", params.work_mode);
+  if (params.job_type && params.job_type !== "all") sp.set("job_type", params.job_type);
+  if (params.company && params.company.trim()) sp.set("company", params.company.trim());
+  if (params.site && params.site !== "all") sp.set("site", params.site);
+  if (params.direct_ats && params.direct_ats !== "all") sp.set("direct_ats", params.direct_ats);
+  if (params.currency && params.currency !== "all") sp.set("currency", params.currency);
+  if (params.run_id) sp.set("run_id", String(params.run_id));
+  if (params.direct_only) sp.set("direct_only", "true");
+  if (params.has_salary) sp.set("has_salary", "true");
+  if (params.min_salary && params.min_salary > 0) sp.set("min_salary", String(params.min_salary));
+  if (params.max_age_days && params.max_age_days > 0) {
+    sp.set("max_age_days", String(params.max_age_days));
+  }
+  if (params.min_quality && params.min_quality > 0) {
+    sp.set("min_quality", String(params.min_quality));
+  }
+  if (params.sort) sp.set("sort", params.sort);
+  if (params.page) sp.set("page", String(params.page));
+  if (params.page_size) sp.set("page_size", String(params.page_size));
+  return sp;
+}
+
+export function fetchCountries(): Promise<{ countries: CountryInfo[] }> {
+  return request<{ countries: CountryInfo[] }>("/api/countries");
+}
+
 export function fetchStats(): Promise<StatsResponse> {
   return request<StatsResponse>("/api/stats");
 }
 
+export function fetchFacets(params: JobQueryParams): Promise<FacetsResponse> {
+  const sp = buildFilterSearchParams(params);
+  return request<FacetsResponse>(`/api/facets?${sp.toString()}`);
+}
+
 export function fetchJobs(params: JobQueryParams): Promise<PaginatedJobs> {
-  const sp = new URLSearchParams();
-  if (params.q && params.q.trim()) sp.set("q", params.q.trim());
-  if (params.status) sp.set("status", params.status);
-  if (params.site && params.site !== "all") sp.set("site", params.site);
-  if (params.run_id) sp.set("run_id", String(params.run_id));
-  if (params.remote && params.remote !== "all") sp.set("remote", params.remote);
-  if (params.direct_only) sp.set("direct_only", "true");
-  if (params.has_salary) sp.set("has_salary", "true");
-  if (params.sort) sp.set("sort", params.sort);
-  if (params.page) sp.set("page", String(params.page));
-  if (params.page_size) sp.set("page_size", String(params.page_size));
+  const sp = buildFilterSearchParams(params);
   return request<PaginatedJobs>(`/api/jobs?${sp.toString()}`);
 }
 
@@ -94,9 +123,13 @@ export function deleteBlockRule(id: number): Promise<{ deleted: boolean }> {
   });
 }
 
-export function triggerLiveScrape(body: ScrapeRequest): Promise<ScrapeResponse> {
-  return request<ScrapeResponse>("/api/scrape", {
+export function startLiveScrape(body: ScrapeRequest): Promise<ScrapeTaskStatus> {
+  return request<ScrapeTaskStatus>("/api/scrape/start", {
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+export function pollScrapeStatus(taskId: string): Promise<ScrapeTaskStatus> {
+  return request<ScrapeTaskStatus>(`/api/scrape/status/${encodeURIComponent(taskId)}`);
 }

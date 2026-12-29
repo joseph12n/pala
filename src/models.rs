@@ -10,10 +10,14 @@ pub struct JobSummary {
     pub title: String,
     pub company: String,
     pub company_url: Option<String>,
+    pub company_industry: Option<String>,
+    pub company_rating: Option<f64>,
     pub location: Option<String>,
     pub country: Option<String>,
     pub is_remote: Option<bool>,
+    pub work_mode: String,
     pub job_type: Option<String>,
+    pub job_level: Option<String>,
     pub site: String,
     pub portals: Vec<String>,
     pub job_url: Option<String>,
@@ -84,6 +88,12 @@ pub struct StatusCounts {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FacetItem {
+    pub value: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortalCount {
     pub site: String,
     pub count: i64,
@@ -95,6 +105,18 @@ pub struct StatsResponse {
     pub portals: Vec<PortalCount>,
     pub recent_runs: Vec<SearchRun>,
     pub blocklist_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FacetsResponse {
+    pub countries: Vec<FacetItem>,
+    pub locations: Vec<FacetItem>,
+    pub work_modes: Vec<FacetItem>,
+    pub job_types: Vec<FacetItem>,
+    pub portals: Vec<FacetItem>,
+    pub companies: Vec<FacetItem>,
+    pub ats_list: Vec<FacetItem>,
+    pub currencies: Vec<FacetItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,11 +132,20 @@ pub struct PaginatedJobs {
 pub struct JobFilter {
     pub q: Option<String>,
     pub status: Option<String>,
-    pub site: Option<String>,
-    pub run_id: Option<i64>,
+    pub country: Option<String>,
+    pub location: Option<String>,
+    pub work_mode: Option<String>,
     pub remote: Option<String>,
+    pub job_type: Option<String>,
+    pub company: Option<String>,
+    pub site: Option<String>,
+    pub direct_ats: Option<String>,
+    pub currency: Option<String>,
+    pub run_id: Option<i64>,
     pub direct_only: Option<bool>,
     pub has_salary: Option<bool>,
+    pub min_salary: Option<f64>,
+    pub max_age_days: Option<i64>,
     pub min_quality: Option<i32>,
     pub sort: Option<String>,
     pub page: Option<i64>,
@@ -167,7 +198,9 @@ pub struct ReviewCandidate {
     pub title: String,
     pub company: String,
     pub location: Option<String>,
+    pub country: Option<String>,
     pub is_remote: Option<bool>,
+    pub work_mode: String,
     pub site: String,
     pub has_direct_url: bool,
     pub direct_ats: Option<String>,
@@ -183,5 +216,12 @@ pub fn is_valid_status(status: &str) -> bool {
     matches!(
         status,
         "nuevo" | "guardado" | "aplicado" | "slop_auto" | "descartado"
+    )
+}
+
+pub fn is_valid_work_mode(mode: &str) -> bool {
+    matches!(
+        mode,
+        "remoto" | "hibrido" | "presencial" | "no_especificado"
     )
 }

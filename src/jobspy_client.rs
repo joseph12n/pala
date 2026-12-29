@@ -1,3 +1,7 @@
+use crate::countries::{
+    canonical_country, english_country_for_slug, fold_text, infer_country_from_location,
+    to_jobspy_country_slug,
+};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -11,8 +15,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Debug, Clone, Deserialize)]
 pub struct ScrapeRequest {
     pub search_term: String,
+    pub country: Option<String>,
     pub location: Option<String>,
     pub country_indeed: Option<String>,
+    pub work_mode: Option<String>,
+    pub job_type: Option<String>,
     pub site_name: Option<Vec<String>>,
     pub is_remote: Option<bool>,
     pub hours_old: Option<u32>,
@@ -27,6 +34,9 @@ pub struct ScrapeOutcome {
     pub warnings: Option<Value>,
     pub errors: Option<Value>,
     pub search_id: Option<String>,
+    pub resolved_country: Option<String>,
+    pub resolved_location: Option<String>,
+    pub effective_portals: Vec<String>,
 }
 
 pub fn resolve_uvx_binary() -> PathBuf {
@@ -37,7 +47,6 @@ pub fn resolve_uvx_binary() -> PathBuf {
         }
     }
 
-    // Check Windows WinGet package installation directly (works even if process PATH is stale)
     if let Ok(local_app) = env::var("LOCALAPPDATA") {
         let winget_pkgs = PathBuf::from(&local_app)
             .join("Microsoft")
@@ -65,7 +74,10 @@ pub fn resolve_uvx_binary() -> PathBuf {
     }
 
     if let Ok(profile) = env::var("USERPROFILE") {
-        let local_bin = PathBuf::from(profile).join(".local").join("bin").join("uvx.exe");
+        let local_bin = PathBuf::from(profile)
+            .join(".local")
+            .join("bin")
+            .join("uvx.exe");
         if local_bin.exists() {
             return local_bin;
         }
@@ -74,11 +86,18 @@ pub fn resolve_uvx_binary() -> PathBuf {
     PathBuf::from("uvx")
 }
 
-pub fn run_jobspy_scrape(req: &ScrapeRequest) -> Result<ScrapeOutcome> {
+pub fn run_jobspy_scrape<F>(req: &ScrapeRequest, mut on_progress: F) -> Result<ScrapeOutcome>
+where
+    F: FnMut(&str, &str),
+{
     let term = req.search_term.trim();
     if term.is_empty() {
-        return Err(anyhow!("Debes indicar un término de búsqueda (ej. 'java', 'rust', 'rpa')"));
+        return Err(anyhow!(
+            "Debes escribir un término de búsqueda (ej. 'diseño', 'contabilidad', 'rust', 'ventas')"
+        ));
     }
+
+    on_progress("connecting", "Iniciando puente MCP con JobSpy (uvx)...");
 
     let uvx = resolve_uvx_binary();
     let ts = SystemTime::now()
@@ -94,11 +113,72 @@ pub fn run_jobspy_scrape(req: &ScrapeRequest) -> Result<ScrapeOutcome> {
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| vec!["indeed".to_string(), "linkedin".to_string()]);
 
+    let raw_country_input = req
+        .country
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            req.country_indeed
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+        });
+
+    let user_location = req
+        .location
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+
+    // Resolve exact JobSpy country slug + canonical country name
+    let inferred_from_loc = infer_country_from_location(user_location, true);
+    let country_slug = raw_country_input
+        .and_then(to_jobspy_country_slug)
+        .or_else(|| {
+            inferred_from_loc
+                .as_deref()
+                .and_then(to_jobspy_country_slug)
+        });
+    let canonical_ctry = raw_country_input
+        .and_then(canonical_country)
+        .or(inferred_from_loc);
+    let linkedin_ctry = country_slug
+        .map(english_country_for_slug)
+        .or_else(|| canonical_ctry.clone());
+
+    let want_remote = req.is_remote == Some(true)
+        || req.work_mode.as_deref() == Some("remoto");
+
+    // Align location using English country name so LinkedIn AND Indeed search the exact same geography
+    let effective_location: Option<String> = match (user_location, linkedin_ctry.as_deref()) {
+        (Some(loc), Some(ctry)) => {
+            let loc_f = fold_text(loc);
+            let ctry_f = fold_text(ctry);
+            let canon_f = canonical_ctry
+                .as_deref()
+                .map(fold_text)
+                .unwrap_or_default();
+            if loc_f.contains(&ctry_f) || (!canon_f.is_empty() && loc_f.contains(&canon_f)) {
+                Some(loc.to_string())
+            } else {
+                Some(format!("{}, {}", loc, ctry))
+            }
+        }
+        (Some(loc), None) => Some(loc.to_string()),
+        (None, Some(ctry)) => Some(ctry.to_string()),
+        (None, None) => {
+            if want_remote {
+                Some("Remote".to_string())
+            } else {
+                None
+            }
+        }
+    };
+
     let mut args = serde_json::Map::new();
     args.insert("search_term".to_string(), Value::String(term.to_string()));
     args.insert(
         "site_name".to_string(),
-        Value::Array(sites.into_iter().map(Value::String).collect()),
+        Value::Array(sites.iter().cloned().map(Value::String).collect()),
     );
     args.insert(
         "results_wanted".to_string(),
@@ -106,20 +186,23 @@ pub fn run_jobspy_scrape(req: &ScrapeRequest) -> Result<ScrapeOutcome> {
     );
     args.insert("save_to".to_string(), Value::String(temp_file_str));
 
-    if let Some(ref loc) = req.location {
-        let l = loc.trim();
-        if !l.is_empty() {
-            args.insert("location".to_string(), Value::String(l.to_string()));
-        }
+    if let Some(ref loc) = effective_location {
+        args.insert("location".to_string(), Value::String(loc.clone()));
     }
-    if let Some(ref country) = req.country_indeed {
-        let c = country.trim();
-        if !c.is_empty() {
-            args.insert("country_indeed".to_string(), Value::String(c.to_string()));
-        }
+    if let Some(slug) = country_slug {
+        args.insert("country_indeed".to_string(), Value::String(slug.to_string()));
     }
-    if let Some(remote) = req.is_remote {
-        args.insert("is_remote".to_string(), Value::Bool(remote));
+    if want_remote {
+        args.insert("is_remote".to_string(), Value::Bool(true));
+    }
+    if let Some(ref jt) = req.job_type {
+        let j = jt.trim().to_lowercase();
+        if matches!(
+            j.as_str(),
+            "fulltime" | "parttime" | "contract" | "temporary" | "internship" | "perdiem" | "other" | "volunteer"
+        ) {
+            args.insert("job_type".to_string(), Value::String(j));
+        }
     }
     if let Some(hours) = req.hours_old {
         if hours > 0 {
@@ -171,6 +254,20 @@ pub fn run_jobspy_scrape(req: &ScrapeRequest) -> Result<ScrapeOutcome> {
     )?;
     stdin.flush()?;
 
+    let scope_desc = effective_location
+        .as_deref()
+        .or(canonical_ctry.as_deref())
+        .unwrap_or("Global");
+    on_progress(
+        "scraping",
+        &format!(
+            "Consultando {} para \"{}\" ({})...",
+            sites.join(", "),
+            term,
+            scope_desc
+        ),
+    );
+
     // 3. Call search_jobs
     let call_req = json!({
         "jsonrpc": "2.0",
@@ -214,6 +311,11 @@ pub fn run_jobspy_scrape(req: &ScrapeRequest) -> Result<ScrapeOutcome> {
         return Err(anyhow!("JobSpy devolvió error: {}", text));
     }
 
+    on_progress(
+        "normalizing",
+        "Normalizando países, ubicaciones, enlaces directos y evaluando anti-slop...",
+    );
+
     let parsed_resp: Value = serde_json::from_str(text).unwrap_or_else(|_| json!({}));
     let warnings = parsed_resp.get("warnings").cloned();
     let errors = parsed_resp.get("errors").cloned();
@@ -222,7 +324,6 @@ pub fn run_jobspy_scrape(req: &ScrapeRequest) -> Result<ScrapeOutcome> {
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
-    // Prefer full dataset saved to disk via save_to; fallback to inline preview jobs
     let jobs = if temp_file.exists() {
         let full = crate::slop::parse_jobs_from_file(&temp_file).unwrap_or_default();
         let _ = fs::remove_file(&temp_file);
@@ -240,16 +341,25 @@ pub fn run_jobspy_scrape(req: &ScrapeRequest) -> Result<ScrapeOutcome> {
         warnings,
         errors,
         search_id,
+        resolved_country: canonical_ctry,
+        resolved_location: effective_location,
+        effective_portals: sites,
     })
 }
 
-fn read_rpc_response(reader: &mut BufReader<std::process::ChildStdout>, expected_id: i64) -> Result<Value> {
+fn read_rpc_response(
+    reader: &mut BufReader<std::process::ChildStdout>,
+    expected_id: i64,
+) -> Result<Value> {
     let mut line = String::new();
     loop {
         line.clear();
         let n = reader.read_line(&mut line)?;
         if n == 0 {
-            return Err(anyhow!("mcp-jobspy cerró la conexión antes de responder (id={})", expected_id));
+            return Err(anyhow!(
+                "mcp-jobspy cerró la conexión antes de responder (id={})",
+                expected_id
+            ));
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
