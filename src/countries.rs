@@ -301,3 +301,164 @@ const US_STATE_CODES: &[&str] = &[
     "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT",
     "VT", "VA", "WA", "WV", "WI", "WY",
 ];
+
+/// Returns major representative cities for a JobSpy country slug so users anywhere in the world
+/// get instant city suggestions even before scraping (never US-centric).
+pub fn major_cities_for_country(slug: &str) -> &'static [&'static str] {
+    match slug {
+        "colombia" => &["Bogotá", "Medellín", "Cali", "Barranquilla", "Cartagena", "Bucaramanga", "Pereira", "Manizales", "Envigado"],
+        "peru" => &["Lima", "Arequipa", "Trujillo", "Cusco", "Piura"],
+        "mexico" => &["Ciudad de México", "Guadalajara", "Monterrey", "Querétaro", "Puebla", "Tijuana", "Mérida"],
+        "argentina" => &["Buenos Aires", "Córdoba", "Rosario", "Mendoza", "La Plata"],
+        "chile" => &["Santiago", "Valparaíso", "Concepción", "Viña del Mar", "Antofagasta"],
+        "brazil" => &["São Paulo", "Río de Janeiro", "Belo Horizonte", "Curitiba", "Porto Alegre", "Florianópolis", "Brasília"],
+        "ecuador" => &["Quito", "Guayaquil", "Cuenca"],
+        "uruguay" => &["Montevideo", "Punta del Este"],
+        "costa rica" => &["San José", "Heredia", "Alajuela"],
+        "panama" => &["Ciudad de Panamá", "David"],
+        "venezuela" => &["Caracas", "Valencia", "Maracaibo"],
+        "spain" => &["Madrid", "Barcelona", "Valencia", "Sevilla", "Málaga", "Bilbao", "Zaragoza"],
+        "uk" => &["London", "Manchester", "Edinburgh", "Bristol", "Birmingham", "Leeds"],
+        "germany" => &["Berlín", "Múnich", "Hamburgo", "Frankfurt", "Colonia"],
+        "france" => &["París", "Lyon", "Toulouse", "Marsella", "Burdeos"],
+        "portugal" => &["Lisboa", "Oporto", "Braga"],
+        "italy" => &["Milán", "Roma", "Turín", "Bolonia"],
+        "netherlands" => &["Ámsterdam", "Róterdam", "Utrecht", "Eindhoven"],
+        "ireland" => &["Dublin", "Cork", "Galway"],
+        "switzerland" => &["Zúrich", "Ginebra", "Basilea"],
+        "poland" => &["Varsovia", "Cracovia", "Breslavia"],
+        "sweden" => &["Estocolmo", "Gotemburgo", "Malmö"],
+        "australia" => &["Sydney", "Melbourne", "Brisbane", "Perth", "Adelaide"],
+        "new zealand" => &["Auckland", "Wellington", "Christchurch"],
+        "canada" => &["Toronto", "Vancouver", "Montreal", "Calgary", "Ottawa"],
+        "usa" => &["New York", "San Francisco", "Austin", "Seattle", "Miami", "Chicago", "Boston", "Denver"],
+        "india" => &["Bengaluru", "Mumbai", "Hyderabad", "Pune", "Delhi"],
+        "singapore" => &["Singapore"],
+        "japan" => &["Tokyo", "Osaka", "Fukuoka"],
+        "united arab emirates" => &["Dubai", "Abu Dhabi"],
+        _ => &[],
+    }
+}
+
+pub fn countries_with_cities() -> Vec<serde_json::Value> {
+    JOBSPY_COUNTRIES
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "slug": c.slug,
+                "label": c.label,
+                "region": c.region,
+                "cities": major_cities_for_country(c.slug)
+            })
+        })
+        .collect()
+}
+
+/// Extract a clean canonical city name from raw portal location strings.
+/// Examples:
+/// - "Medellín, ANT, Colombia" -> Some("Medellín")
+/// - "Medellin, Antioquia, Colombia" -> Some("Medellín")
+/// - "Bogota, D.C., Capital District, Colombia" -> Some("Bogotá")
+/// - "Bogotá D.C. Metropolitan Area" -> Some("Bogotá")
+/// - "Madrid, Community of Madrid, Spain" -> Some("Madrid")
+/// - "Remote, USA" / "Desde casa, Colombia" -> None (modality, not a city)
+pub fn extract_canonical_city(location: Option<&str>) -> Option<String> {
+    let raw = location?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+
+    let first = raw.split(',').next()?.trim();
+    if first.is_empty() {
+        return None;
+    }
+
+    // Strip common trailing descriptors like "Metropolitan Area", "Area", "D.C."
+    let cleaned = first
+        .replace("Metropolitan Area", "")
+        .replace("metropolitan area", "")
+        .replace("Greater ", "")
+        .replace("Área metropolitana de ", "")
+        .replace("Area metropolitana de ", "")
+        .replace(" D.C.", "")
+        .replace(" d.c.", "")
+        .trim()
+        .trim_end_matches('.')
+        .trim()
+        .to_string();
+
+    if cleaned.is_empty() || cleaned.chars().count() <= 2 {
+        return None;
+    }
+
+    let folded = fold_text(&cleaned);
+
+    // Exclude non-city modality or country-only strings
+    if matches!(
+        folded.as_str(),
+        "remote"
+            | "remoto"
+            | "desde casa"
+            | "en casa"
+            | "home office"
+            | "teletrabajo"
+            | "anywhere"
+            | "worldwide"
+            | "global"
+            | "hybrid"
+            | "hibrido"
+            | "onsite"
+            | "presencial"
+    ) || canonical_country(&cleaned).is_some()
+    {
+        return None;
+    }
+
+    // Canonical display names for frequently misspelled / unaccented cities
+    let canon = match folded.as_str() {
+        "bogota" | "santa fe de bogota" | "bogota dc" => "Bogotá",
+        "medellin" => "Medellín",
+        "cali" | "santiago de cali" => "Cali",
+        "barranquilla" => "Barranquilla",
+        "cartagena" | "cartagena de indias" => "Cartagena",
+        "bucaramanga" => "Bucaramanga",
+        "pereira" => "Pereira",
+        "manizales" => "Manizales",
+        "ciudad de mexico" | "cdmx" | "mexico city" | "distrito federal" => "Ciudad de México",
+        "guadalajara" => "Guadalajara",
+        "monterrey" => "Monterrey",
+        "queretaro" => "Querétaro",
+        "madrid" => "Madrid",
+        "barcelona" => "Barcelona",
+        "valencia" => "Valencia",
+        "sevilla" | "seville" => "Sevilla",
+        "malaga" => "Málaga",
+        "bilbao" => "Bilbao",
+        "buenos aires" | "caba" => "Buenos Aires",
+        "cordoba" => "Córdoba",
+        "santiago" | "santiago de chile" => "Santiago",
+        "lima" => "Lima",
+        "quito" => "Quito",
+        "guayaquil" => "Guayaquil",
+        "montevideo" => "Montevideo",
+        "san jose" => "San José",
+        "panama" | "ciudad de panama" | "panama city" => "Ciudad de Panamá",
+        "sao paulo" => "São Paulo",
+        "rio de janeiro" => "Río de Janeiro",
+        "london" | "londres" => "London",
+        "new york" | "new york city" | "nyc" => "New York",
+        "san francisco" => "San Francisco",
+        "austin" => "Austin",
+        "seattle" => "Seattle",
+        "miami" => "Miami",
+        "toronto" => "Toronto",
+        "berlin" => "Berlín",
+        "munich" | "munchen" => "Múnich",
+        "paris" => "París",
+        "lisbon" | "lisboa" => "Lisboa",
+        "amsterdam" => "Ámsterdam",
+        _ => return Some(cleaned),
+    };
+
+    Some(canon.to_string())
+}

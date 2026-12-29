@@ -1,7 +1,13 @@
-use crate::countries::{canonical_country, fold_text, infer_country_from_location, to_jobspy_country_slug};
+use crate::countries::{
+    canonical_country, extract_canonical_city, fold_text, infer_country_from_location,
+    to_jobspy_country_slug,
+};
 use crate::db::Database;
-use crate::models::{CreateBlockRuleRequest, JobFilter, UpdateJobRequest};
-use crate::slop::{classify_work_mode, detect_direct_ats};
+use crate::models::{
+    CreateBlockRuleRequest, JobFilter, UpdateJobRequest, UpdateSettingsRequest,
+    UpsertProfileRequest,
+};
+use crate::slop::{classify_work_mode, detect_direct_ats, detect_language};
 use serde_json::json;
 use std::env;
 use std::fs;
@@ -231,6 +237,110 @@ fn test_correlated_filters_accents_and_manual_override() {
         })
         .unwrap();
     assert_eq!(affected, 1);
+
+    cleanup(&path);
+}
+
+#[test]
+fn test_canonical_cities_language_and_career_tables() {
+    assert_eq!(
+        extract_canonical_city(Some("Medellín, ANT, Colombia")).as_deref(),
+        Some("Medellín")
+    );
+    assert_eq!(
+        extract_canonical_city(Some("Medellin, Antioquia, Colombia")).as_deref(),
+        Some("Medellín")
+    );
+    assert_eq!(
+        extract_canonical_city(Some("Bogota, D.C., Capital District, Colombia")).as_deref(),
+        Some("Bogotá")
+    );
+    assert_eq!(extract_canonical_city(Some("Desde casa, Colombia")), None);
+    assert_eq!(extract_canonical_city(Some("Remote, USA")), None);
+
+    assert_eq!(
+        detect_language("Senior Cloud Engineer", Some("We are looking for an engineer with strong AWS experience and team skills.")),
+        "en"
+    );
+    assert_eq!(
+        detect_language("Diseñador UX Senior", Some("Buscamos un profesional con experiencia en diseño de producto para nuestro equipo remoto.")),
+        "es"
+    );
+
+    let (db, path) = temp_db("career");
+    let settings = db
+        .update_settings(&UpdateSettingsRequest {
+            gemini_api_key: Some("AIzaSyTestKey123456789".to_string()),
+            clear_api_key: None,
+            gemini_model: Some("gemini-3.5-flash-lite".to_string()),
+            auto_translate: Some(true),
+            home_country: Some("colombia".to_string()),
+        })
+        .unwrap();
+    assert!(settings.has_api_key);
+    assert_eq!(settings.gemini_model, "gemini-3.5-flash-lite");
+    assert_eq!(settings.home_country, "colombia");
+    assert!(settings.auto_translate);
+
+    let p = db
+        .create_profile(&UpsertProfileRequest {
+            name: "Arquitecto Cloud & Agentes".to_string(),
+            tagline: Some("AWS, Rust y automatización".to_string()),
+            summary: Some("Diseño de sistemas distribuidos".to_string()),
+            target_roles: Some(vec!["Solutions Architect".to_string()]),
+            search_queries: Some(vec!["aws architect".to_string(), "ai agents".to_string()]),
+            preferred_country: Some("colombia".to_string()),
+            preferred_city: Some("Medellín".to_string()),
+            preferred_work_mode: Some("remoto".to_string()),
+            core_skills: Some(vec!["AWS".to_string(), "Rust".to_string()]),
+            paradigms: Some(vec!["Event-driven architecture".to_string()]),
+            is_primary: Some(true),
+        })
+        .unwrap();
+    assert_eq!(p.preferred_city, "Medellín");
+    assert!(p.is_primary);
+    assert_eq!(db.list_profiles().unwrap().len(), 1);
+
+    // Verify city filter unifies messy Medellín variants
+    let city_jobs = vec![
+        json!({
+            "site": "indeed",
+            "title": "Arquitecto AWS",
+            "company": "Pragma",
+            "location": "Medellín, ANT, Colombia",
+            "job_url": "https://co.indeed.com/viewjob?jk=m1",
+            "description": "Arquitectura cloud en Medellín con AWS y contenedores."
+        }),
+        json!({
+            "site": "linkedin",
+            "title": "Product Designer",
+            "company": "Bold",
+            "location": "Bogotá, CUN, Colombia",
+            "job_url": "https://www.linkedin.com/jobs/view/m2",
+            "description": "Diseño de producto en Bogotá."
+        }),
+    ];
+    db.ingest_values_with_country(&city_jobs, "Test CO", Some("cloud"), Some("Colombia"), Some("colombia"), None)
+        .unwrap();
+    let med = db
+        .list_jobs(&JobFilter {
+            status: Some("all".to_string()),
+            country: Some("colombia".to_string()),
+            city: Some("Medellin".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(med.total, 1);
+    assert_eq!(med.items[0].city.as_deref(), Some("Medellín"));
+
+    let facets = db
+        .get_facets(&JobFilter {
+            status: Some("all".to_string()),
+            country: Some("colombia".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(facets.cities.len(), 2);
 
     cleanup(&path);
 }
