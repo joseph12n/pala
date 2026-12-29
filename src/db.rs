@@ -1,4 +1,7 @@
-use crate::countries::{canonical_country, fold_text, infer_country_from_location};
+use crate::countries::{
+    canonical_country, extract_canonical_city, fold_text, infer_country_from_location,
+};
+use crate::db_career::init_career_tables;
 use crate::models::{
     is_valid_status, is_valid_work_mode, AnnotationUpdate, BlockRule, BulkStatusRequest,
     CreateBlockRuleRequest, FacetItem, FacetsResponse, IngestResult, JobDetail, JobFilter,
@@ -6,8 +9,8 @@ use crate::models::{
     StatusCounts, UpdateJobRequest,
 };
 use crate::slop::{
-    build_search_norm, classify_work_mode, detect_direct_ats, evaluate_slop, excerpt,
-    is_aggregator_url, normalize_job,
+    build_search_norm, classify_work_mode, detect_direct_ats, detect_language, evaluate_slop,
+    excerpt, is_aggregator_url, normalize_job,
 };
 use anyhow::{anyhow, Context, Result};
 use chrono::{Duration, Utc};
@@ -37,6 +40,10 @@ impl Database {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(crate) fn open_conn(&self) -> Result<Connection> {
+        self.connect()
     }
 
     fn connect(&self) -> Result<Connection> {
@@ -74,14 +81,17 @@ impl Database {
                 fingerprint TEXT UNIQUE NOT NULL,
                 search_run_id INTEGER REFERENCES search_runs(id) ON DELETE SET NULL,
                 title TEXT NOT NULL,
+                title_es TEXT,
                 company TEXT NOT NULL,
                 company_url TEXT,
                 company_industry TEXT,
                 company_rating REAL,
                 location TEXT,
+                city TEXT,
                 country TEXT,
                 is_remote INTEGER,
                 work_mode TEXT NOT NULL DEFAULT 'no_especificado',
+                language TEXT NOT NULL DEFAULT 'unknown',
                 job_type TEXT,
                 job_level TEXT,
                 site TEXT NOT NULL,
@@ -97,6 +107,7 @@ impl Database {
                 salary_text TEXT,
                 date_posted TEXT,
                 description TEXT,
+                description_es TEXT,
                 raw_json TEXT,
                 ai_summary TEXT,
                 quality_score INTEGER NOT NULL DEFAULT 70,
@@ -124,16 +135,22 @@ impl Database {
         )?;
 
         // Safe additive migrations for existing databases
+        ensure_column(&conn, "jobs", "title_es", "TEXT")?;
         ensure_column(&conn, "jobs", "company_industry", "TEXT")?;
         ensure_column(&conn, "jobs", "company_rating", "REAL")?;
+        ensure_column(&conn, "jobs", "city", "TEXT")?;
         ensure_column(
             &conn,
             "jobs",
             "work_mode",
             "TEXT NOT NULL DEFAULT 'no_especificado'",
         )?;
+        ensure_column(&conn, "jobs", "language", "TEXT NOT NULL DEFAULT 'unknown'")?;
         ensure_column(&conn, "jobs", "job_level", "TEXT")?;
+        ensure_column(&conn, "jobs", "description_es", "TEXT")?;
         ensure_column(&conn, "jobs", "search_norm", "TEXT NOT NULL DEFAULT ''")?;
+
+        init_career_tables(&conn)?;
 
         conn.execute_batch(
             "
@@ -145,6 +162,7 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen_at DESC);
             CREATE INDEX IF NOT EXISTS idx_jobs_direct ON jobs(has_direct_url);
             CREATE INDEX IF NOT EXISTS idx_jobs_country ON jobs(country);
+            CREATE INDEX IF NOT EXISTS idx_jobs_city ON jobs(city);
             CREATE INDEX IF NOT EXISTS idx_jobs_work_mode ON jobs(work_mode);
             CREATE INDEX IF NOT EXISTS idx_jobs_job_type ON jobs(job_type);
             ",
@@ -251,39 +269,43 @@ impl Database {
                         search_run_id = ?1,
                         portals_json = ?2,
                         location = COALESCE(?3, location),
-                        country = COALESCE(?4, country),
-                        is_remote = COALESCE(?5, is_remote),
-                        work_mode = CASE WHEN ?6 != 'no_especificado' THEN ?6 ELSE work_mode END,
-                        job_type = COALESCE(?7, job_type),
-                        job_level = COALESCE(?8, job_level),
-                        company_industry = COALESCE(?9, company_industry),
-                        company_rating = COALESCE(?10, company_rating),
-                        job_url = COALESCE(?11, job_url),
-                        job_url_direct = COALESCE(?12, job_url_direct),
-                        has_direct_url = MAX(has_direct_url, ?13),
-                        direct_ats = COALESCE(?14, direct_ats),
-                        salary_min = COALESCE(?15, salary_min),
-                        salary_max = COALESCE(?16, salary_max),
-                        salary_currency = COALESCE(?17, salary_currency),
-                        salary_interval = COALESCE(?18, salary_interval),
-                        salary_text = COALESCE(?19, salary_text),
-                        description = CASE WHEN length(COALESCE(?20, '')) > length(COALESCE(description, '')) THEN ?20 ELSE description END,
-                        search_norm = CASE WHEN length(?21) > length(search_norm) THEN ?21 ELSE search_norm END,
-                        quality_score = CASE WHEN manual_override = 0 THEN ?22 ELSE quality_score END,
-                        slop_score = CASE WHEN manual_override = 0 THEN ?23 ELSE slop_score END,
-                        slop_reasons_json = CASE WHEN manual_override = 0 THEN ?24 ELSE slop_reasons_json END,
-                        status = ?25,
+                        city = COALESCE(?4, city),
+                        country = COALESCE(?5, country),
+                        is_remote = COALESCE(?6, is_remote),
+                        work_mode = CASE WHEN ?7 != 'no_especificado' THEN ?7 ELSE work_mode END,
+                        language = CASE WHEN ?8 != 'unknown' THEN ?8 ELSE language END,
+                        job_type = COALESCE(?9, job_type),
+                        job_level = COALESCE(?10, job_level),
+                        company_industry = COALESCE(?11, company_industry),
+                        company_rating = COALESCE(?12, company_rating),
+                        job_url = COALESCE(?13, job_url),
+                        job_url_direct = COALESCE(?14, job_url_direct),
+                        has_direct_url = MAX(has_direct_url, ?15),
+                        direct_ats = COALESCE(?16, direct_ats),
+                        salary_min = COALESCE(?17, salary_min),
+                        salary_max = COALESCE(?18, salary_max),
+                        salary_currency = COALESCE(?19, salary_currency),
+                        salary_interval = COALESCE(?20, salary_interval),
+                        salary_text = COALESCE(?21, salary_text),
+                        description = CASE WHEN length(COALESCE(?22, '')) > length(COALESCE(description, '')) THEN ?22 ELSE description END,
+                        search_norm = CASE WHEN length(?23) > length(search_norm) THEN ?23 ELSE search_norm END,
+                        quality_score = CASE WHEN manual_override = 0 THEN ?24 ELSE quality_score END,
+                        slop_score = CASE WHEN manual_override = 0 THEN ?25 ELSE slop_score END,
+                        slop_reasons_json = CASE WHEN manual_override = 0 THEN ?26 ELSE slop_reasons_json END,
+                        status = ?27,
                         seen_count = seen_count + 1,
-                        last_seen_at = ?26,
-                        updated_at = ?26
-                     WHERE id = ?27",
+                        last_seen_at = ?28,
+                        updated_at = ?28
+                     WHERE id = ?29",
                     params![
                         run_id,
                         new_portals_json,
                         job.location,
+                        job.city,
                         job.country,
                         job.is_remote.map(|b| if b { 1 } else { 0 }),
                         job.work_mode,
+                        job.language,
                         job.job_type,
                         job.job_level,
                         job.company_industry,
@@ -323,7 +345,7 @@ impl Database {
                     "INSERT INTO jobs (
                         fingerprint, search_run_id, title, company, company_url,
                         company_industry, company_rating,
-                        location, country, is_remote, work_mode, job_type, job_level,
+                        location, city, country, is_remote, work_mode, language, job_type, job_level,
                         site, portals_json,
                         job_url, job_url_direct, has_direct_url, direct_ats,
                         salary_min, salary_max, salary_currency, salary_interval, salary_text,
@@ -334,14 +356,14 @@ impl Database {
                     ) VALUES (
                         ?1, ?2, ?3, ?4, ?5,
                         ?6, ?7,
-                        ?8, ?9, ?10, ?11, ?12, ?13,
-                        ?14, ?15,
-                        ?16, ?17, ?18, ?19,
-                        ?20, ?21, ?22, ?23, ?24,
-                        ?25, ?26, ?27,
-                        ?28, ?29, ?30,
-                        ?31, 0, 1, '', ?32,
-                        ?33, ?33, ?33
+                        ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                        ?16, ?17,
+                        ?18, ?19, ?20, ?21,
+                        ?22, ?23, ?24, ?25, ?26,
+                        ?27, ?28, ?29,
+                        ?30, ?31, ?32,
+                        ?33, 0, 1, '', ?34,
+                        ?35, ?35, ?35
                     )",
                     params![
                         job.fingerprint,
@@ -352,9 +374,11 @@ impl Database {
                         job.company_industry,
                         job.company_rating,
                         job.location,
+                        job.city,
                         job.country,
                         job.is_remote.map(|b| if b { 1 } else { 0 }),
                         job.work_mode,
+                        job.language,
                         job.job_type,
                         job.job_level,
                         job.site,
@@ -388,6 +412,7 @@ impl Database {
                         title: job.title,
                         company: job.company,
                         location: job.location,
+                        city: job.city,
                         country: job.country,
                         is_remote: job.is_remote,
                         work_mode: job.work_mode,
@@ -461,8 +486,8 @@ impl Database {
         let list_sql = format!(
             "SELECT
                 j.id, j.fingerprint, j.search_run_id, r.label,
-                j.title, j.company, j.company_url, j.company_industry, j.company_rating,
-                j.location, j.country, j.is_remote, j.work_mode, j.job_type, j.job_level,
+                j.title, j.title_es, j.company, j.company_url, j.company_industry, j.company_rating,
+                j.location, j.city, j.country, j.is_remote, j.work_mode, j.language, j.job_type, j.job_level,
                 j.site, j.portals_json,
                 j.job_url, j.job_url_direct, j.has_direct_url, j.direct_ats,
                 j.salary_min, j.salary_max, j.salary_currency, j.salary_interval, j.salary_text,
@@ -510,6 +535,7 @@ impl Database {
         let conn = self.connect()?;
 
         let countries = query_facet_col(&conn, filter, Some("country"), "j.country", 65)?;
+        let cities = query_facet_col(&conn, filter, Some("city"), "j.city", 80)?;
         let locations = query_facet_col(&conn, filter, Some("location"), "j.location", 80)?;
         let work_modes = query_facet_col(&conn, filter, Some("work_mode"), "j.work_mode", 10)?;
         let job_types = query_facet_col(&conn, filter, Some("job_type"), "j.job_type", 20)?;
@@ -521,6 +547,7 @@ impl Database {
 
         Ok(FacetsResponse {
             countries,
+            cities,
             locations,
             work_modes,
             job_types,
@@ -537,27 +564,29 @@ impl Database {
             .query_row(
                 "SELECT
                     j.id, j.fingerprint, j.search_run_id, r.label,
-                    j.title, j.company, j.company_url, j.company_industry, j.company_rating,
-                    j.location, j.country, j.is_remote, j.work_mode, j.job_type, j.job_level,
+                    j.title, j.title_es, j.company, j.company_url, j.company_industry, j.company_rating,
+                    j.location, j.city, j.country, j.is_remote, j.work_mode, j.language, j.job_type, j.job_level,
                     j.site, j.portals_json,
                     j.job_url, j.job_url_direct, j.has_direct_url, j.direct_ats,
                     j.salary_min, j.salary_max, j.salary_currency, j.salary_interval, j.salary_text,
                     j.date_posted, j.ai_summary, j.quality_score, j.slop_score,
                     j.slop_reasons_json, j.status, j.manual_override, j.seen_count,
                     j.notes, j.first_seen_at, j.last_seen_at, j.updated_at,
-                    j.description, j.raw_json
+                    j.description, j.description_es, j.raw_json
                  FROM jobs j
                  LEFT JOIN search_runs r ON r.id = j.search_run_id
                  WHERE j.id = ?1",
                 params![id],
                 |r| {
                     let summary = map_job_summary(r)?;
-                    let description: Option<String> = r.get(38)?;
-                    let raw_str: Option<String> = r.get(39)?;
+                    let description: Option<String> = r.get(41)?;
+                    let description_es: Option<String> = r.get(42)?;
+                    let raw_str: Option<String> = r.get(43)?;
                     let raw_json = raw_str.and_then(|s| serde_json::from_str(&s).ok());
                     Ok(JobDetail {
                         summary,
                         description,
+                        description_es,
                         raw_json,
                     })
                 },
@@ -614,13 +643,13 @@ impl Database {
         let conn = self.connect()?;
         let limit = limit.clamp(1, 100);
         let sql = if run_id.is_some() {
-            "SELECT id, title, company, location, country, is_remote, work_mode, site, has_direct_url, direct_ats,
+            "SELECT id, title, company, location, city, country, is_remote, work_mode, site, has_direct_url, direct_ats,
                     salary_text, date_posted, quality_score, slop_score, slop_reasons_json, description
              FROM jobs
              WHERE ai_summary IS NULL AND status IN ('nuevo', 'slop_auto') AND search_run_id = ?1
              ORDER BY id DESC LIMIT ?2"
         } else {
-            "SELECT id, title, company, location, country, is_remote, work_mode, site, has_direct_url, direct_ats,
+            "SELECT id, title, company, location, city, country, is_remote, work_mode, site, has_direct_url, direct_ats,
                     salary_text, date_posted, quality_score, slop_score, slop_reasons_json, description
              FROM jobs
              WHERE ai_summary IS NULL AND status IN ('nuevo', 'slop_auto')
@@ -629,24 +658,25 @@ impl Database {
 
         let mut stmt = conn.prepare(sql)?;
         let mapper = |r: &rusqlite::Row<'_>| -> rusqlite::Result<ReviewCandidate> {
-            let is_remote: Option<i64> = r.get(5)?;
-            let reasons_raw: String = r.get(14)?;
-            let desc: Option<String> = r.get(15)?;
+            let is_remote: Option<i64> = r.get(6)?;
+            let reasons_raw: String = r.get(15)?;
+            let desc: Option<String> = r.get(16)?;
             Ok(ReviewCandidate {
                 id: r.get(0)?,
                 title: r.get(1)?,
                 company: r.get(2)?,
                 location: r.get(3)?,
-                country: r.get(4)?,
+                city: r.get(4)?,
+                country: r.get(5)?,
                 is_remote: is_remote.map(|v| v != 0),
-                work_mode: r.get(6)?,
-                site: r.get(7)?,
-                has_direct_url: r.get::<_, i64>(8)? != 0,
-                direct_ats: r.get(9)?,
-                salary_text: r.get(10)?,
-                date_posted: r.get(11)?,
-                quality_score: r.get(12)?,
-                slop_score: r.get(13)?,
+                work_mode: r.get(7)?,
+                site: r.get(8)?,
+                has_direct_url: r.get::<_, i64>(9)? != 0,
+                direct_ats: r.get(10)?,
+                salary_text: r.get(11)?,
+                date_posted: r.get(12)?,
+                quality_score: r.get(13)?,
+                slop_score: r.get(14)?,
                 slop_reasons: serde_json::from_str(&reasons_raw).unwrap_or_default(),
                 description_excerpt: excerpt(desc.as_deref(), 500),
             })
@@ -933,7 +963,7 @@ fn backfill_existing_rows(conn: &Connection) -> Result<()> {
     let mut stmt = conn.prepare(
         "SELECT id, title, company, location, country, is_remote, site, job_url_direct,
                 job_type, job_level, company_industry, salary_text, ai_summary, description, notes
-         FROM jobs WHERE search_norm = '' OR work_mode = ''",
+         FROM jobs WHERE search_norm = '' OR work_mode = '' OR language = 'unknown' OR (city IS NULL AND location IS NOT NULL)",
     )?;
     let rows: Vec<_> = stmt
         .query_map([], |r| {
@@ -980,6 +1010,8 @@ fn backfill_existing_rows(conn: &Connection) -> Result<()> {
             .and_then(canonical_country)
             .or_else(|| infer_country_from_location(location.as_deref(), true))
             .or(country);
+        let city = extract_canonical_city(location.as_deref());
+        let language = detect_language(&title, description.as_deref());
         let (is_remote, work_mode) = classify_work_mode(
             &site,
             is_remote_int.map(|v| v != 0),
@@ -1004,6 +1036,7 @@ fn backfill_existing_rows(conn: &Connection) -> Result<()> {
         let search_norm = build_search_norm(&[
             Some(&title),
             Some(&company),
+            city.as_deref(),
             location.as_deref(),
             norm_country.as_deref(),
             Some(&work_mode),
@@ -1018,12 +1051,14 @@ fn backfill_existing_rows(conn: &Connection) -> Result<()> {
             Some(&notes),
         ]);
         conn.execute(
-            "UPDATE jobs SET country = ?1, is_remote = ?2, work_mode = ?3,
-             direct_ats = COALESCE(?4, direct_ats), search_norm = ?5 WHERE id = ?6",
+            "UPDATE jobs SET country = ?1, city = ?2, is_remote = ?3, work_mode = ?4,
+             language = ?5, direct_ats = COALESCE(?6, direct_ats), search_norm = ?7 WHERE id = ?8",
             params![
                 norm_country,
+                city,
                 is_remote.map(|b| if b { 1 } else { 0 }),
                 work_mode,
+                language,
                 direct_ats,
                 search_norm,
                 id
@@ -1164,6 +1199,24 @@ fn build_where_clause(filter: &JobFilter, omit_dim: Option<&str>) -> (String, Ve
                 let canon = canonical_country(trimmed).unwrap_or_else(|| trimmed.to_string());
                 where_clauses.push("lower(COALESCE(j.country,'')) = lower(?)".to_string());
                 bind_values.push(SqlValue::Text(canon));
+            }
+        }
+    }
+
+    if omit_dim != Some("city") {
+        if let Some(ref city) = filter.city {
+            let trimmed = city.trim();
+            if !trimmed.is_empty() && trimmed != "all" {
+                let canon_city = extract_canonical_city(Some(trimmed))
+                    .unwrap_or_else(|| trimmed.to_string());
+                let folded_city = fold_text(&canon_city);
+                where_clauses.push(
+                    "(lower(COALESCE(j.city,'')) = lower(?) OR lower(COALESCE(j.location,'')) LIKE lower(?) OR j.search_norm LIKE ?)"
+                        .to_string(),
+                );
+                bind_values.push(SqlValue::Text(canon_city));
+                bind_values.push(SqlValue::Text(format!("%{}%", trimmed)));
+                bind_values.push(SqlValue::Text(format!("%{}%", folded_city)));
             }
         }
     }
@@ -1317,47 +1370,50 @@ fn list_block_rules_conn(conn: &Connection) -> Result<Vec<BlockRule>> {
 }
 
 fn map_job_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobSummary> {
-    let is_remote: Option<i64> = r.get(11)?;
-    let portals_raw: String = r.get(16)?;
-    let reasons_raw: String = r.get(30)?;
+    let is_remote: Option<i64> = r.get(13)?;
+    let portals_raw: String = r.get(19)?;
+    let reasons_raw: String = r.get(33)?;
     Ok(JobSummary {
         id: r.get(0)?,
         fingerprint: r.get(1)?,
         search_run_id: r.get(2)?,
         run_label: r.get(3)?,
         title: r.get(4)?,
-        company: r.get(5)?,
-        company_url: r.get(6)?,
-        company_industry: r.get(7)?,
-        company_rating: r.get(8)?,
-        location: r.get(9)?,
-        country: r.get(10)?,
+        title_es: r.get(5)?,
+        company: r.get(6)?,
+        company_url: r.get(7)?,
+        company_industry: r.get(8)?,
+        company_rating: r.get(9)?,
+        location: r.get(10)?,
+        city: r.get(11)?,
+        country: r.get(12)?,
         is_remote: is_remote.map(|v| v != 0),
-        work_mode: r.get(12)?,
-        job_type: r.get(13)?,
-        job_level: r.get(14)?,
-        site: r.get(15)?,
+        work_mode: r.get(14)?,
+        language: r.get(15)?,
+        job_type: r.get(16)?,
+        job_level: r.get(17)?,
+        site: r.get(18)?,
         portals: serde_json::from_str(&portals_raw).unwrap_or_default(),
-        job_url: r.get(17)?,
-        job_url_direct: r.get(18)?,
-        has_direct_url: r.get::<_, i64>(19)? != 0,
-        direct_ats: r.get(20)?,
-        salary_min: r.get(21)?,
-        salary_max: r.get(22)?,
-        salary_currency: r.get(23)?,
-        salary_interval: r.get(24)?,
-        salary_text: r.get(25)?,
-        date_posted: r.get(26)?,
-        ai_summary: r.get(27)?,
-        quality_score: r.get(28)?,
-        slop_score: r.get(29)?,
+        job_url: r.get(20)?,
+        job_url_direct: r.get(21)?,
+        has_direct_url: r.get::<_, i64>(22)? != 0,
+        direct_ats: r.get(23)?,
+        salary_min: r.get(24)?,
+        salary_max: r.get(25)?,
+        salary_currency: r.get(26)?,
+        salary_interval: r.get(27)?,
+        salary_text: r.get(28)?,
+        date_posted: r.get(29)?,
+        ai_summary: r.get(30)?,
+        quality_score: r.get(31)?,
+        slop_score: r.get(32)?,
         slop_reasons: serde_json::from_str(&reasons_raw).unwrap_or_default(),
-        status: r.get(31)?,
-        manual_override: r.get::<_, i64>(32)? != 0,
-        seen_count: r.get(33)?,
-        notes: r.get(34)?,
-        first_seen_at: r.get(35)?,
-        last_seen_at: r.get(36)?,
-        updated_at: r.get(37)?,
+        status: r.get(34)?,
+        manual_override: r.get::<_, i64>(35)? != 0,
+        seen_count: r.get(36)?,
+        notes: r.get(37)?,
+        first_seen_at: r.get(38)?,
+        last_seen_at: r.get(39)?,
+        updated_at: r.get(40)?,
     })
 }

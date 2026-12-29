@@ -301,3 +301,112 @@ const US_STATE_CODES: &[&str] = &[
     "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT",
     "VT", "VA", "WA", "WV", "WI", "WY",
 ];
+
+/// Extract a clean canonical city name from raw portal location strings.
+/// Examples:
+/// - "Medellín, ANT, Colombia" -> Some("Medellín")
+/// - "Medellin, Antioquia, Colombia" -> Some("Medellín")
+/// - "Bogota, D.C., Capital District, Colombia" -> Some("Bogotá")
+/// - "Bogotá D.C. Metropolitan Area" -> Some("Bogotá")
+/// - "Madrid, Community of Madrid, Spain" -> Some("Madrid")
+/// - "Remote, USA" / "Desde casa, Colombia" -> None (modality, not a city)
+pub fn extract_canonical_city(location: Option<&str>) -> Option<String> {
+    let raw = location?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+
+    let first = raw.split(',').next()?.trim();
+    if first.is_empty() {
+        return None;
+    }
+
+    // Strip common trailing descriptors like "Metropolitan Area", "Area", "D.C."
+    let cleaned = first
+        .replace("Metropolitan Area", "")
+        .replace("metropolitan area", "")
+        .replace("Greater ", "")
+        .replace("Área metropolitana de ", "")
+        .replace("Area metropolitana de ", "")
+        .replace(" D.C.", "")
+        .replace(" d.c.", "")
+        .trim()
+        .trim_end_matches('.')
+        .trim()
+        .to_string();
+
+    if cleaned.is_empty() || cleaned.chars().count() <= 2 {
+        return None;
+    }
+
+    let folded = fold_text(&cleaned);
+
+    // Exclude non-city modality or country-only strings
+    if matches!(
+        folded.as_str(),
+        "remote"
+            | "remoto"
+            | "desde casa"
+            | "en casa"
+            | "home office"
+            | "teletrabajo"
+            | "anywhere"
+            | "worldwide"
+            | "global"
+            | "hybrid"
+            | "hibrido"
+            | "onsite"
+            | "presencial"
+    ) || canonical_country(&cleaned).is_some()
+    {
+        return None;
+    }
+
+    // Canonical display names for frequently misspelled / unaccented cities
+    let canon = match folded.as_str() {
+        "bogota" | "santa fe de bogota" | "bogota dc" => "Bogotá",
+        "medellin" => "Medellín",
+        "cali" | "santiago de cali" => "Cali",
+        "barranquilla" => "Barranquilla",
+        "cartagena" | "cartagena de indias" => "Cartagena",
+        "bucaramanga" => "Bucaramanga",
+        "pereira" => "Pereira",
+        "manizales" => "Manizales",
+        "ciudad de mexico" | "cdmx" | "mexico city" | "distrito federal" => "Ciudad de México",
+        "guadalajara" => "Guadalajara",
+        "monterrey" => "Monterrey",
+        "queretaro" => "Querétaro",
+        "madrid" => "Madrid",
+        "barcelona" => "Barcelona",
+        "valencia" => "Valencia",
+        "sevilla" | "seville" => "Sevilla",
+        "malaga" => "Málaga",
+        "bilbao" => "Bilbao",
+        "buenos aires" | "caba" => "Buenos Aires",
+        "cordoba" => "Córdoba",
+        "santiago" | "santiago de chile" => "Santiago",
+        "lima" => "Lima",
+        "quito" => "Quito",
+        "guayaquil" => "Guayaquil",
+        "montevideo" => "Montevideo",
+        "san jose" => "San José",
+        "panama" | "ciudad de panama" | "panama city" => "Ciudad de Panamá",
+        "sao paulo" => "São Paulo",
+        "rio de janeiro" => "Río de Janeiro",
+        "london" | "londres" => "London",
+        "new york" | "new york city" | "nyc" => "New York",
+        "san francisco" => "San Francisco",
+        "austin" => "Austin",
+        "seattle" => "Seattle",
+        "miami" => "Miami",
+        "toronto" => "Toronto",
+        "berlin" => "Berlín",
+        "munich" | "munchen" => "Múnich",
+        "paris" => "París",
+        "lisbon" | "lisboa" => "Lisboa",
+        "amsterdam" => "Ámsterdam",
+        _ => return Some(cleaned),
+    };
+
+    Some(canon.to_string())
+}
