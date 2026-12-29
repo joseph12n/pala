@@ -1,9 +1,11 @@
-use crate::countries::JOBSPY_COUNTRIES;
+use crate::countries::{canonical_country, countries_with_cities, to_jobspy_country_slug};
 use crate::db::Database;
+use crate::gemini::GeminiClient;
 use crate::jobspy_client::{run_jobspy_scrape, ScrapeRequest};
 use crate::models::{
     BulkStatusRequest, CreateBlockRuleRequest, JobFilter, UpdateJobRequest,
 };
+use crate::slop::normalize_job;
 use crate::web_career::career_routes;
 use anyhow::Result;
 use axum::{
@@ -102,7 +104,7 @@ fn err_resp(status: StatusCode, msg: impl ToString) -> (StatusCode, Json<Value>)
 }
 
 async fn api_countries() -> Json<Value> {
-    Json(json!({ "countries": JOBSPY_COUNTRIES }))
+    Json(json!({ "countries": countries_with_cities() }))
 }
 
 async fn api_stats(
@@ -230,6 +232,31 @@ async fn api_scrape_start(
     let req_bg = req.clone();
 
     tokio::spawn(async move {
+        let include_intl = req_bg.include_international_remote.unwrap_or(false);
+
+        // Optional semantic English term for international remote hubs (1 tiny call if Gemini configured)
+        let mut intl_term = req_bg.search_term.trim().to_string();
+        if include_intl {
+            if let Ok((key, model)) = state_bg.db.resolve_gemini_credentials() {
+                if let Ok(client) = GeminiClient::new(key, Some(model)) {
+                    let ctry_lbl = req_bg
+                        .country
+                        .as_deref()
+                        .and_then(canonical_country);
+                    if let Ok(exp) = client
+                        .expand_search_terms(req_bg.search_term.trim(), ctry_lbl.as_deref())
+                        .await
+                    {
+                        if let Some(en) = exp.get("international_en").and_then(|v| v.as_str()) {
+                            if !en.trim().is_empty() {
+                                intl_term = en.trim().to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let state_progress = Arc::clone(&state_bg);
         let tid_progress = tid_bg.clone();
         let req_exec = req_bg.clone();
@@ -249,25 +276,113 @@ async fn api_scrape_start(
 
         match join_res {
             Ok(Ok(outcome)) => {
+                let mut all_jobs = outcome.jobs;
+                let mut intl_added: usize = 0;
+
+                // Optional Pass 2: Multi-country remote hubs (strictly keeping ONLY remote offers!)
+                if include_intl {
+                    let home_slug = req_bg
+                        .country
+                        .as_deref()
+                        .and_then(to_jobspy_country_slug)
+                        .unwrap_or("");
+                    let hubs: Vec<String> = req_bg
+                        .international_hubs
+                        .clone()
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or_else(|| {
+                            vec![
+                                "spain".to_string(),
+                                "uk".to_string(),
+                                "brazil".to_string(),
+                                "usa".to_string(),
+                            ]
+                        })
+                        .into_iter()
+                        .filter(|h| h.to_lowercase() != home_slug)
+                        .take(4)
+                        .collect();
+
+                    for hub in hubs {
+                        if let Ok(mut map) = state_bg.tasks.lock() {
+                            if let Some(t) = map.get_mut(&tid_bg) {
+                                t.phase = "scraping".to_string();
+                                t.message = format!(
+                                    "Buscando remoto internacional en {} (\"{}\")...",
+                                    hub.to_uppercase(),
+                                    intl_term
+                                );
+                                t.elapsed_ms = now_ms().saturating_sub(t.started_at_ms);
+                            }
+                        }
+
+                        let hub_req = ScrapeRequest {
+                            search_term: if hub == "spain" {
+                                req_bg.search_term.trim().to_string()
+                            } else {
+                                intl_term.clone()
+                            },
+                            country: Some(hub.clone()),
+                            location: None,
+                            country_indeed: Some(hub.clone()),
+                            work_mode: Some("remoto".to_string()),
+                            job_type: req_bg.job_type.clone(),
+                            site_name: Some(vec!["indeed".to_string()]),
+                            is_remote: Some(true),
+                            hours_old: req_bg.hours_old,
+                            results_wanted: Some(8),
+                            fetch_description: Some(false),
+                            include_international_remote: Some(false),
+                            international_hubs: None,
+                            label: None,
+                        };
+
+                        if let Ok(Ok(hub_out)) =
+                            tokio::task::spawn_blocking(move || run_jobspy_scrape(&hub_req, |_, _| {}))
+                                .await
+                        {
+                            let hub_canon = canonical_country(&hub);
+                            for mut val in hub_out.jobs {
+                                if let Some(obj) = val.as_object_mut() {
+                                    if !obj.contains_key("country") {
+                                        if let Some(ref c) = hub_canon {
+                                            obj.insert("country".to_string(), Value::String(c.clone()));
+                                        }
+                                    }
+                                }
+                                if let Some(norm) = normalize_job(&val, hub_canon.as_deref()) {
+                                    if norm.work_mode == "remoto" {
+                                        all_jobs.push(val);
+                                        intl_added += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if let Ok(mut map) = state_bg.tasks.lock() {
                     if let Some(t) = map.get_mut(&tid_bg) {
                         t.phase = "saving".to_string();
                         t.message = format!(
                             "Guardando y deduplicando {} ofertas en SQLite...",
-                            outcome.jobs.len()
+                            all_jobs.len()
                         );
                         t.elapsed_ms = now_ms().saturating_sub(t.started_at_ms);
                     }
                 }
 
-                let label = build_scrape_label(
+                let mut label = build_scrape_label(
                     &req_bg,
                     outcome.resolved_country.as_deref(),
                     outcome.resolved_location.as_deref(),
                 );
+                if include_intl && intl_added > 0 {
+                    label = format!("{} + Remoto Intl", label);
+                }
 
                 match state_bg.db.ingest_values_with_country(
-                    &outcome.jobs,
+                    &all_jobs,
                     &label,
                     Some(req_bg.search_term.trim()),
                     outcome.resolved_location.as_deref(),
@@ -448,13 +563,19 @@ async fn api_list_runs(
     Ok(Json(json!({ "runs": runs })))
 }
 
+#[derive(serde::Deserialize, Default)]
+struct DeleteRunQuery {
+    delete_jobs: Option<bool>,
+}
+
 async fn api_delete_run(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i64>,
+    Query(q): Query<DeleteRunQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let deleted = state
         .db
-        .delete_run(id)
+        .delete_run(id, q.delete_jobs.unwrap_or(true))
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(json!({ "deleted": deleted })))
 }

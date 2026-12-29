@@ -141,19 +141,33 @@ export function CountryPicker({
 
 interface CityPickerProps {
   cities: FacetItem[];
+  suggestedCities: string[];
+  countryLabel?: string;
   value: string;
   onChange: (city: string) => void;
 }
 
-export function CityPicker({ cities, value, onChange }: CityPickerProps) {
+export function CityPicker({
+  cities,
+  suggestedCities,
+  countryLabel,
+  value,
+  onChange,
+}: CityPickerProps) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
 
-  const filtered = useMemo(() => {
+  const { dbFiltered, catalogFiltered } = useMemo(() => {
     const q = draft.trim().toLowerCase();
-    if (!q) return cities;
-    return cities.filter((c) => c.value.toLowerCase().includes(q));
-  }, [cities, draft]);
+    const dbF = q
+      ? cities.filter((c) => c.value.toLowerCase().includes(q))
+      : cities;
+    const seen = new Set(dbF.map((c) => c.value.toLowerCase()));
+    const catF = suggestedCities
+      .filter((name) => !seen.has(name.toLowerCase()))
+      .filter((name) => !q || name.toLowerCase().includes(q));
+    return { dbFiltered: dbF, catalogFiltered: catF };
+  }, [cities, suggestedCities, draft]);
 
   const applyCustom = () => {
     const v = draft.trim();
@@ -204,7 +218,11 @@ export function CityPicker({ cities, value, onChange }: CityPickerProps) {
             <MapPin size={13} style={{ color: "var(--ink-3)" }} />
             <input
               autoFocus
-              placeholder="Ej. Medellín, Bogotá, Madrid..."
+              placeholder={
+                countryLabel
+                  ? `Ciudad en ${countryLabel} o cualquiera...`
+                  : "Escribe cualquier ciudad del mundo..."
+              }
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -240,10 +258,10 @@ export function CityPicker({ cities, value, onChange }: CityPickerProps) {
                 <span>Cualquier ciudad</span>
               </button>
             )}
-            {filtered.length > 0 ? (
+            {dbFiltered.length > 0 && (
               <>
-                <div className="popover-group-title">Ciudades en tus resultados</div>
-                {filtered.map((c) => (
+                <div className="popover-group-title">Con ofertas guardadas</div>
+                {dbFiltered.map((c) => (
                   <button
                     key={c.value}
                     type="button"
@@ -261,12 +279,27 @@ export function CityPicker({ cities, value, onChange }: CityPickerProps) {
                   </button>
                 ))}
               </>
-            ) : (
-              !draft.trim() && (
-                <div style={{ padding: "12px 10px", fontSize: 12.5, color: "var(--ink-3)" }}>
-                  Escribe cualquier ciudad (ej. Medellín) y presiona Enter para filtrar y buscar en esa ciudad.
+            )}
+            {catalogFiltered.length > 0 && (
+              <>
+                <div className="popover-group-title">
+                  {countryLabel ? `Ciudades de ${countryLabel}` : "Ciudades sugeridas"}
                 </div>
-              )
+                {catalogFiltered.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    className={`popover-option ${value.toLowerCase() === name.toLowerCase() ? "selected" : ""}`}
+                    onClick={() => {
+                      onChange(name);
+                      setOpen(false);
+                      setDraft("");
+                    }}
+                  >
+                    <span>{name}</span>
+                  </button>
+                ))}
+              </>
             )}
           </div>
         </Popover.Content>

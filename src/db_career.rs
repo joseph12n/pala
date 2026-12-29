@@ -145,6 +145,9 @@ impl Database {
             .get_setting_raw(&conn, "auto_translate")?
             .map(|v| v != "false")
             .unwrap_or(true);
+        let home_country = self
+            .get_setting_raw(&conn, "home_country")?
+            .unwrap_or_default();
 
         Ok(AppSettingsPublic {
             has_api_key: effective.is_some(),
@@ -152,6 +155,7 @@ impl Database {
             env_override,
             gemini_model,
             auto_translate,
+            home_country,
         })
     }
 
@@ -173,6 +177,9 @@ impl Database {
         }
         if let Some(at) = req.auto_translate {
             self.set_setting_raw(&conn, "auto_translate", if at { "true" } else { "false" })?;
+        }
+        if let Some(ref hc) = req.home_country {
+            self.set_setting_raw(&conn, "home_country", hc.trim().to_lowercase().as_str())?;
         }
         self.get_settings_public()
     }

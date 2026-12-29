@@ -12,14 +12,16 @@ import { toast } from "sonner";
 import {
   createBlockRule,
   deleteBlockRule,
+  deleteRun,
   fetchBlocklist,
   testGeminiConnection,
   updateSettings,
 } from "../api";
-import type { AppSettings, BlockRule, SearchRun } from "../types";
+import type { AppSettings, BlockRule, CountryInfo, SearchRun } from "../types";
 
 interface SettingsViewProps {
   settings: AppSettings | null;
+  countries: CountryInfo[];
   runs: SearchRun[];
   onSettingsUpdated: (s: AppSettings) => void;
   onBlocklistChanged: () => Promise<void>;
@@ -27,13 +29,15 @@ interface SettingsViewProps {
 
 export function SettingsView({
   settings,
+  countries,
   runs,
   onSettingsUpdated,
   onBlocklistChanged,
 }: SettingsViewProps) {
   const [apiKeyInput, setApiKeyInput] = useState("");
-  const [model, setModel] = useState(settings?.gemini_model ?? "gemini-2.5-flash");
+  const [model, setModel] = useState(settings?.gemini_model ?? "gemini-3.5-flash-lite");
   const [autoTranslate, setAutoTranslate] = useState(settings?.auto_translate ?? true);
+  const [homeCountry, setHomeCountry] = useState(settings?.home_country ?? "");
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
 
@@ -47,6 +51,7 @@ export function SettingsView({
     if (settings) {
       setModel(settings.gemini_model);
       setAutoTranslate(settings.auto_translate);
+      setHomeCountry(settings.home_country ?? "");
     }
   }, [settings]);
 
@@ -64,6 +69,7 @@ export function SettingsView({
         gemini_api_key: apiKeyInput.trim() || undefined,
         gemini_model: model,
         auto_translate: autoTranslate,
+        home_country: homeCountry,
       });
       onSettingsUpdated(updated);
       setApiKeyInput("");
@@ -195,11 +201,31 @@ export function SettingsView({
               value={model}
               onChange={(e) => setModel(e.target.value)}
             >
-              <option value="gemini-2.5-flash">gemini-2.5-flash (Recomendado · rápido + audio/PDF)</option>
-              <option value="gemini-2.5-pro">gemini-2.5-pro (Razonamiento profundo)</option>
-              <option value="gemini-2.0-flash">gemini-2.0-flash (Ligero)</option>
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Recomendado)</option>
+              <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+              <option value="gemini-flash-latest">gemini-flash-latest</option>
+              <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
+              <option value="gemini-pro-latest">gemini-pro-latest</option>
             </select>
           </div>
+        </div>
+
+        <div className="field-group">
+          <span className="field-label">
+            Tu país base de residencia (para priorizar ofertas locales y remotas accesibles)
+          </span>
+          <select
+            className="select"
+            value={homeCountry}
+            onChange={(e) => setHomeCountry(e.target.value)}
+          >
+            <option value="">Sin país fijo (Global)</option>
+            {countries.map((c) => (
+              <option key={c.slug} value={c.slug}>
+                {c.label} · {c.region}
+              </option>
+            ))}
+          </select>
         </div>
 
         <label
@@ -351,9 +377,23 @@ export function SettingsView({
                   </span>{" "}
                   <strong>{r.label}</strong>
                 </span>
-                <span className="mono" style={{ fontSize: 12, color: "var(--ink-2)" }}>
-                  {r.inserted} nuevas · {r.updated} dup · {r.quarantined} slop ·{" "}
-                  {r.created_at.slice(0, 10)}
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  <span className="mono" style={{ fontSize: 12, color: "var(--ink-2)" }}>
+                    {r.inserted} nuevas · {r.updated} dup · {r.quarantined} slop ·{" "}
+                    {r.created_at.slice(0, 10)}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon btn-sm"
+                    title="Eliminar corrida y sus ofertas no guardadas"
+                    onClick={async () => {
+                      await deleteRun(r.id, true);
+                      await onBlocklistChanged();
+                      toast.success(`Corrida #${r.id} eliminada`);
+                    }}
+                  >
+                    <Trash2 size={12} />
+                  </button>
                 </span>
               </div>
             ))}
