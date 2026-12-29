@@ -55,6 +55,27 @@ fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
+pub(crate) fn is_allowed_local_origin(origin: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(origin) else {
+        return false;
+    };
+    if parsed.scheme() != "http"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return false;
+    }
+    matches!(
+        parsed.host(),
+        Some(url::Host::Domain("localhost"))
+            | Some(url::Host::Ipv4(std::net::Ipv4Addr::LOCALHOST))
+            | Some(url::Host::Ipv6(std::net::Ipv6Addr::LOCALHOST))
+    )
+}
+
 pub async fn start_server(db: Database, host: String, port: u16) -> Result<()> {
     let state = Arc::new(AppState {
         db,
@@ -81,10 +102,7 @@ pub async fn start_server(db: Database, host: String, port: u16) -> Result<()> {
 
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(|origin, _req| {
-            let Ok(s) = origin.to_str() else {
-                return false;
-            };
-            s.starts_with("http://127.0.0.1") || s.starts_with("http://localhost")
+            origin.to_str().is_ok_and(is_allowed_local_origin)
         }))
         .allow_methods(Any)
         .allow_headers(Any);

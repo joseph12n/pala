@@ -17,13 +17,48 @@ import type {
   StatsResponse,
 } from "./types";
 
+function buildSafeApiUrl(path: string): string {
+  if (
+    !path.startsWith("/api/") ||
+    path.includes("..") ||
+    path.includes("\\") ||
+    path.startsWith("//")
+  ) {
+    throw new Error("Ruta de API no permitida.");
+  }
+  const resolved = new URL(path, window.location.origin);
+  if (
+    resolved.origin !== window.location.origin ||
+    !resolved.pathname.startsWith("/api/")
+  ) {
+    throw new Error("Origen de API no permitido.");
+  }
+  return `${resolved.pathname}${resolved.search}`;
+}
+
+function safeIntId(id: number): string {
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new Error("Identificador inválido.");
+  }
+  return String(id);
+}
+
+function safeTaskId(taskId: string): string {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(taskId)) {
+    throw new Error("Identificador de tarea inválido.");
+  }
+  return taskId;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
+  const safeUrl = buildSafeApiUrl(url);
+  const headers = new Headers(init?.headers);
+  if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const res = await fetch(safeUrl, {
     ...init,
+    headers,
   });
   if (!res.ok) {
     let msg = `Error HTTP ${res.status}`;
@@ -40,17 +75,17 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 function buildFilterSearchParams(params: JobQueryParams): URLSearchParams {
   const sp = new URLSearchParams();
-  if (params.q && params.q.trim()) sp.set("q", params.q.trim());
+  if (params.q?.trim()) sp.set("q", params.q.trim());
   if (params.status) sp.set("status", params.status);
   if (params.country && params.country !== "all") sp.set("country", params.country);
-  if (params.city && params.city.trim()) sp.set("city", params.city.trim());
-  if (params.location && params.location.trim()) sp.set("location", params.location.trim());
+  if (params.city?.trim()) sp.set("city", params.city.trim());
+  if (params.location?.trim()) sp.set("location", params.location.trim());
   if (params.accessible_for && params.accessible_for !== "all") {
     sp.set("accessible_for", params.accessible_for);
   }
   if (params.work_mode && params.work_mode !== "all") sp.set("work_mode", params.work_mode);
   if (params.job_type && params.job_type !== "all") sp.set("job_type", params.job_type);
-  if (params.company && params.company.trim()) sp.set("company", params.company.trim());
+  if (params.company?.trim()) sp.set("company", params.company.trim());
   if (params.site && params.site !== "all") sp.set("site", params.site);
   if (params.direct_ats && params.direct_ats !== "all") sp.set("direct_ats", params.direct_ats);
   if (params.currency && params.currency !== "all") sp.set("currency", params.currency);
@@ -84,16 +119,16 @@ export function fetchJobs(params: JobQueryParams): Promise<PaginatedJobs> {
   return request(`/api/jobs?${buildFilterSearchParams(params).toString()}`);
 }
 export function fetchJobDetail(id: number): Promise<JobDetail> {
-  return request(`/api/jobs/${id}`);
+  return request(`/api/jobs/${safeIntId(id)}`);
 }
 export function translateJob(id: number): Promise<JobDetail> {
-  return request(`/api/jobs/${id}/translate`, { method: "POST" });
+  return request(`/api/jobs/${safeIntId(id)}/translate`, { method: "POST" });
 }
 export function patchJob(
   id: number,
   body: { status?: JobStatus; notes?: string }
 ): Promise<JobDetail> {
-  return request(`/api/jobs/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+  return request(`/api/jobs/${safeIntId(id)}`, { method: "PATCH", body: JSON.stringify(body) });
 }
 export function bulkUpdateStatus(
   ids: number[],
@@ -108,7 +143,7 @@ export function startLiveScrape(body: ScrapeRequest): Promise<ScrapeTaskStatus> 
   return request("/api/scrape/start", { method: "POST", body: JSON.stringify(body) });
 }
 export function pollScrapeStatus(taskId: string): Promise<ScrapeTaskStatus> {
-  return request(`/api/scrape/status/${encodeURIComponent(taskId)}`);
+  return request(`/api/scrape/status/${safeTaskId(taskId)}`);
 }
 
 // --- Blocklist & Settings ---
@@ -123,7 +158,7 @@ export function createBlockRule(body: {
   return request("/api/blocklist", { method: "POST", body: JSON.stringify(body) });
 }
 export function deleteBlockRule(id: number): Promise<{ deleted: boolean }> {
-  return request(`/api/blocklist/${id}`, { method: "DELETE" });
+  return request(`/api/blocklist/${safeIntId(id)}`, { method: "DELETE" });
 }
 export function fetchSettings(): Promise<AppSettings> {
   return request("/api/settings");
@@ -148,7 +183,7 @@ export function expandSearchTerms(body: {
   return request("/api/search/expand", { method: "POST", body: JSON.stringify(body) });
 }
 export function deleteRun(id: number, deleteJobs = true): Promise<{ deleted: boolean }> {
-  return request(`/api/runs/${id}?delete_jobs=${deleteJobs ? "true" : "false"}`, {
+  return request(`/api/runs/${safeIntId(id)}?delete_jobs=${deleteJobs ? "true" : "false"}`, {
     method: "DELETE",
   });
 }
@@ -190,10 +225,10 @@ export function updateProfile(
   id: number,
   body: Partial<ProfileRecord> & { name: string }
 ): Promise<ProfileRecord> {
-  return request(`/api/profiles/${id}`, { method: "PUT", body: JSON.stringify(body) });
+  return request(`/api/profiles/${safeIntId(id)}`, { method: "PUT", body: JSON.stringify(body) });
 }
 export function deleteProfile(id: number): Promise<{ deleted: boolean }> {
-  return request(`/api/profiles/${id}`, { method: "DELETE" });
+  return request(`/api/profiles/${safeIntId(id)}`, { method: "DELETE" });
 }
 
 // --- Interviews ---
@@ -210,7 +245,7 @@ export function sendInterviewTurn(
   id: number,
   body: { text?: string; audio_base64?: string; audio_mime?: string }
 ): Promise<InterviewSession> {
-  return request(`/api/interviews/${id}/turn`, {
+  return request(`/api/interviews/${safeIntId(id)}/turn`, {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -219,10 +254,10 @@ export function synthesizeInterview(id: number): Promise<{
   candidate: CandidateRecord;
   profiles: ProfileRecord[];
 }> {
-  return request(`/api/interviews/${id}/synthesize`, { method: "POST" });
+  return request(`/api/interviews/${safeIntId(id)}/synthesize`, { method: "POST" });
 }
 export function deleteInterview(id: number): Promise<{ deleted: boolean }> {
-  return request(`/api/interviews/${id}`, { method: "DELETE" });
+  return request(`/api/interviews/${safeIntId(id)}`, { method: "DELETE" });
 }
 
 // --- Generated ATS CVs ---
@@ -237,5 +272,5 @@ export function generateAtsCv(body: {
   return request("/api/cvs/generate", { method: "POST", body: JSON.stringify(body) });
 }
 export function deleteCv(id: number): Promise<{ deleted: boolean }> {
-  return request(`/api/cvs/${id}`, { method: "DELETE" });
+  return request(`/api/cvs/${safeIntId(id)}`, { method: "DELETE" });
 }
