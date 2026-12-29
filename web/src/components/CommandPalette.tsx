@@ -48,8 +48,25 @@ export function CommandPalette({
   if (!open) return null;
 
   return (
-    <div className="cmdk-backdrop" onClick={onClose}>
-      <div className="cmdk-dialog" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="cmdk-backdrop"
+      role="presentation"
+      onClick={onClose}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onClose();
+      }}
+    >
+      <div
+        className="cmdk-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Paleta de comandos de pala"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onClose();
+          e.stopPropagation();
+        }}
+      >
         <Command label="Paleta de comandos de pala">
           <div className="cmdk-input-wrap">
             <Search size={15} style={{ color: "var(--ink-3)" }} />
