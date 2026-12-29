@@ -1,6 +1,7 @@
 import {
   Bookmark,
   CheckCircle2,
+  Radar,
   RotateCcw,
   Trash2,
 } from "lucide-react";
@@ -14,12 +15,14 @@ import {
   fetchJobs,
   fetchStats,
   patchJob,
+  triggerLiveScrape,
 } from "./api";
 import { BlocklistModal } from "./components/BlocklistModal";
 import { FilterBar } from "./components/FilterBar";
 import { JobDrawer } from "./components/JobDrawer";
 import { JobRow } from "./components/JobRow";
 import { Pagination } from "./components/Pagination";
+import { ScrapePanel } from "./components/ScrapePanel";
 import { TopBar } from "./components/TopBar";
 import type {
   BlockRule,
@@ -27,6 +30,8 @@ import type {
   JobStatus,
   PaginatedJobs,
   RemoteFilter,
+  ScrapeRequest,
+  ScrapeResponse,
   SortOption,
   StatsResponse,
   StatusFilter,
@@ -72,6 +77,9 @@ export function App() {
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [blocklistOpen, setBlocklistOpen] = useState(false);
   const [blockRules, setBlockRules] = useState<BlockRule[]>([]);
+  const [scrapeOpen, setScrapeOpen] = useState(true);
+  const [scraping, setScraping] = useState(false);
+  const [lastScrape, setLastScrape] = useState<ScrapeResponse | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -204,6 +212,33 @@ export function App() {
       }
     },
     [selectedIds, loadAll, showToast]
+  );
+
+  const handleLiveScrape = useCallback(
+    async (req: ScrapeRequest) => {
+      setScraping(true);
+      setError(null);
+      try {
+        const res = await triggerLiveScrape(req);
+        setLastScrape(res);
+        setStatus("nuevo");
+        setRunId(res.run_id);
+        setQ("");
+        setDebouncedQ("");
+        setPage(1);
+        showToast(
+          `Corrida #${res.run_id}: ${res.inserted} nuevas · ${res.updated} duplicadas · ${res.quarantined} en cuarentena`
+        );
+        await loadAll();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Error ejecutando JobSpy";
+        setError(msg);
+        showToast(msg);
+      } finally {
+        setScraping(false);
+      }
+    },
+    [loadAll, showToast]
   );
 
   const openBlocklist = useCallback(async () => {
@@ -355,13 +390,24 @@ export function App() {
       <TopBar
         stats={stats}
         loading={loading}
+        scrapeOpen={scrapeOpen}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onRefresh={() => void loadAll()}
         onOpenBlocklist={() => void openBlocklist()}
+        onToggleScrape={() => setScrapeOpen((v) => !v)}
       />
 
       <main className="container main-content">
+        <ScrapePanel
+          open={scrapeOpen}
+          initialTerm={q}
+          scraping={scraping}
+          lastResult={lastScrape}
+          onClose={() => setScrapeOpen(false)}
+          onSubmit={handleLiveScrape}
+        />
+
         <FilterBar
           searchInputRef={searchInputRef}
           stats={stats}
@@ -490,15 +536,23 @@ export function App() {
                 No hay ofertas en esta vista todavía
               </p>
               <p className="empty-desc">
-                Lanza una búsqueda intensiva desde Antigravity con la skill{" "}
-                <code className="mono">job-hunter</code> (usando{" "}
-                <code className="mono">jobspy</code> + <code className="mono">pala</code>{" "}
-                MCP) o ajusta los filtros activos.
+                {q.trim()
+                  ? `No hay ofertas guardadas que coincidan con "${q.trim()}". Puedes scrapear portales en vivo ahora mismo con JobSpy.`
+                  : "Usa el panel superior \"Buscar en portales\" para scrapear en vivo o lanza una búsqueda intensiva desde Antigravity con la skill job-hunter."}
               </p>
-              <div className="code-snippet">
-                Activa job-hunter y busca vacantes de [cualquier rol] en [región o global remoto]
-                usando LinkedIn, Indeed, Glassdoor y Google Jobs; ingesta el lote en pala y
-                filtra el slop.
+              <div className="filter-row" style={{ justifyContent: "center", marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setScrapeOpen(true)}
+                >
+                  <Radar size={14} />
+                  <span>
+                    {q.trim()
+                      ? `Abrir buscador en portales para "${q.trim()}"`
+                      : "Abrir buscador en portales (JobSpy)"}
+                  </span>
+                </button>
               </div>
             </div>
           ) : (

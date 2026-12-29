@@ -122,7 +122,7 @@ export function FilterBar({
               ref={searchInputRef}
               type="text"
               className="input input-search"
-              placeholder="Buscar cargo, empresa, stack, país o notas..."
+              placeholder="Filtrar ofertas guardadas en SQLite (cargo, empresa, stack, notas)..."
               value={q}
               onChange={(e) => onQueryChange(e.target.value)}
             />

@@ -4,6 +4,8 @@ import type {
   JobQueryParams,
   JobStatus,
   PaginatedJobs,
+  ScrapeRequest,
+  ScrapeResponse,
   StatsResponse,
 } from "./types";
 
@@ -89,5 +91,12 @@ export function createBlockRule(body: {
 export function deleteBlockRule(id: number): Promise<{ deleted: boolean }> {
   return request(`/api/blocklist/${id}`, {
     method: "DELETE",
+  });
+}
+
+export function triggerLiveScrape(body: ScrapeRequest): Promise<ScrapeResponse> {
+  return request<ScrapeResponse>("/api/scrape", {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 }

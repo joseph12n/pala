@@ -1,4 +1,5 @@
 use crate::db::Database;
+use crate::jobspy_client::{run_jobspy_scrape, ScrapeRequest};
 use crate::models::{
     BulkStatusRequest, CreateBlockRuleRequest, JobFilter, UpdateJobRequest,
 };
@@ -29,6 +30,7 @@ pub async fn start_server(db: Database, host: String, port: u16) -> Result<()> {
 
     let api = Router::new()
         .route("/stats", get(api_stats))
+        .route("/scrape", post(api_scrape))
         .route("/jobs", get(api_list_jobs))
         .route("/jobs/bulk-status", post(api_bulk_status))
         .route("/jobs/{id}", get(api_get_job))
@@ -71,6 +73,56 @@ async fn api_stats(
         .get_stats()
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(serde_json::to_value(stats).unwrap()))
+}
+
+async fn api_scrape(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ScrapeRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let req_clone = req.clone();
+    let outcome = tokio::task::spawn_blocking(move || run_jobspy_scrape(&req_clone))
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+
+    let label = req
+        .label
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| {
+            let loc = req
+                .location
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .or(req.country_indeed.as_deref())
+                .unwrap_or("Global");
+            format!("{} · {}", req.search_term.trim(), loc)
+        });
+
+    let ingest = state
+        .db
+        .ingest_values(
+            &outcome.jobs,
+            &label,
+            Some(req.search_term.trim()),
+            req.location.as_deref().or(req.country_indeed.as_deref()),
+            None,
+        )
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    Ok(Json(json!({
+        "run_id": ingest.run_id,
+        "label": ingest.label,
+        "total_raw": ingest.total_raw,
+        "inserted": ingest.inserted,
+        "updated": ingest.updated,
+        "quarantined": ingest.quarantined,
+        "search_id": outcome.search_id,
+        "warnings": outcome.warnings,
+        "errors": outcome.errors
+    })))
 }
 
 async fn api_list_jobs(
