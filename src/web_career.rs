@@ -30,6 +30,7 @@ pub fn career_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/settings", get(api_get_settings).put(api_update_settings))
         .route("/settings/test-gemini", post(api_test_gemini))
+        .route("/search/expand", post(api_expand_search))
         .route("/jobs/{id}/translate", post(api_translate_job))
         .route("/candidate", get(api_get_candidate).put(api_save_candidate))
         .route("/candidate/import-cv", post(api_import_cv))
@@ -83,6 +84,24 @@ async fn api_test_gemini(State(state): State<Arc<AppState>>) -> ApiResult {
         "model": client.model(),
         "latency_ms": latency_ms
     })))
+}
+
+#[derive(Deserialize)]
+struct ExpandSearchReq {
+    query: String,
+    country: Option<String>,
+}
+
+async fn api_expand_search(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ExpandSearchReq>,
+) -> ApiResult {
+    let client = build_gemini(&state)?;
+    let res = client
+        .expand_search_terms(req.query.trim(), req.country.as_deref())
+        .await
+        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(res))
 }
 
 async fn api_translate_job(

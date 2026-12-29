@@ -25,6 +25,8 @@ pub struct ScrapeRequest {
     pub hours_old: Option<u32>,
     pub results_wanted: Option<u32>,
     pub fetch_description: Option<bool>,
+    pub include_international_remote: Option<bool>,
+    pub international_hubs: Option<Vec<String>>,
     pub label: Option<String>,
 }
 

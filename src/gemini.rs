@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Instant;
 
-pub const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
+pub const FALLBACK_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 
 #[derive(Debug, Clone)]
 pub struct GeminiClient {
@@ -22,19 +23,35 @@ pub struct ChatMessage {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranslationOutput {
+    #[serde(default)]
     pub title_es: String,
+    #[serde(default)]
     pub description_es: String,
+    #[serde(default)]
     pub ai_summary_es: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InterviewTurnOutput {
+    #[serde(default)]
     pub transcript: Option<String>,
     pub assistant_reply: String,
+    #[serde(default = "default_stage")]
     pub stage: String,
+    #[serde(default = "default_progress")]
     pub progress_pct: i32,
+    #[serde(default)]
     pub quick_replies: Vec<String>,
+    #[serde(default)]
     pub ready_to_synthesize: bool,
+}
+
+fn default_stage() -> String {
+    "contexto".to_string()
+}
+
+fn default_progress() -> i32 {
+    30
 }
 
 impl GeminiClient {
@@ -70,11 +87,6 @@ impl GeminiClient {
         expect_json: bool,
         temperature: f32,
     ) -> Result<String> {
-        let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
-            self.model, self.api_key
-        );
-
         let mut gen_cfg = json!({
             "temperature": temperature,
         });
@@ -90,51 +102,108 @@ impl GeminiClient {
             "generationConfig": gen_cfg
         });
 
-        let resp = self
-            .http
-            .post(&url)
-            .json(&body)
-            .send()
-            .await
-            .context("No se pudo conectar con Gemini Studio API")?;
+        let mut models_to_try = vec![self.model.clone()];
+        if self.model != FALLBACK_GEMINI_MODEL {
+            models_to_try.push(FALLBACK_GEMINI_MODEL.to_string());
+        }
 
-        let status = resp.status();
-        let text = resp.text().await?;
-        if !status.is_success() {
-            let err_msg = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| {
-                    v.get("error")
-                        .and_then(|e| e.get("message"))
-                        .and_then(|m| m.as_str())
-                        .map(|s| s.to_string())
+        let mut last_err = anyhow!("Error desconocido llamando a Gemini API");
+        for model_name in models_to_try {
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+                model_name, self.api_key
+            );
+            let resp = match self.http.post(&url).json(&body).send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    last_err = anyhow!("No se pudo conectar con Gemini Studio API: {}", e);
+                    continue;
+                }
+            };
+
+            let status = resp.status();
+            let text = resp.text().await?;
+            if !status.is_success() {
+                let err_msg = serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("error")
+                            .and_then(|e| e.get("message"))
+                            .and_then(|m| m.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .unwrap_or_else(|| {
+                        format!("HTTP {}: {}", status.as_u16(), &text[..text.len().min(240)])
+                    });
+                last_err = anyhow!("Gemini API error ({}): {}", model_name, err_msg);
+                // Retry on fallback model for 404 (deprecated) or 503 (overloaded)
+                if status.as_u16() == 404 || status.as_u16() == 503 {
+                    continue;
+                }
+                return Err(last_err);
+            }
+
+            let val: Value = serde_json::from_str(&text)
+                .context("Respuesta inválida de Gemini API")?;
+            let out = val
+                .get("candidates")
+                .and_then(|c| c.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|cand| cand.get("content"))
+                .and_then(|cnt| cnt.get("parts"))
+                .and_then(|parts| parts.as_array())
+                .map(|parts| {
+                    parts
+                        .iter()
+                        .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 })
-                .unwrap_or_else(|| format!("HTTP {}: {}", status.as_u16(), &text[..text.len().min(240)]));
-            return Err(anyhow!("Gemini API error: {}", err_msg));
+                .unwrap_or_default();
+
+            if out.trim().is_empty() {
+                last_err = anyhow!("Gemini devolvió una respuesta vacía");
+                continue;
+            }
+            return Ok(out);
         }
 
-        let val: Value = serde_json::from_str(&text)
-            .context("Respuesta inválida de Gemini API")?;
-        let out = val
-            .get("candidates")
-            .and_then(|c| c.as_array())
-            .and_then(|arr| arr.first())
-            .and_then(|cand| cand.get("content"))
-            .and_then(|cnt| cnt.get("parts"))
-            .and_then(|parts| parts.as_array())
-            .map(|parts| {
-                parts
-                    .iter()
-                    .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default();
+        Err(last_err)
+    }
 
-        if out.trim().is_empty() {
-            return Err(anyhow!("Gemini devolvió una respuesta vacía"));
-        }
-        Ok(out)
+    pub async fn expand_search_terms(
+        &self,
+        query: &str,
+        country_label: Option<&str>,
+    ) -> Result<Value> {
+        let sys = r#"Eres un motor de expansión semántica de búsquedas laborales para cualquier profesión u oficio del mundo (software, diseño, producción, música, construcción/oficios, arquitectura, ingeniería industrial/mecánica, salud, finanzas, marketing, etc.).
+Dada la consulta del usuario, devuelve EXCLUSIVAMENTE JSON con:
+{
+  "primary_local": string (término limpio y óptimo en el idioma del país objetivo para buscar en portales),
+  "related_terms": [2 a 4 términos muy relacionados o sinónimos reales de cargos en esa área],
+  "international_en": string (equivalente natural en inglés para buscar puestos remotos en Europa/UK/USA/Global)
+}"#;
+        let prompt = format!(
+            "Consulta: {}\nPaís objetivo: {}",
+            query,
+            country_label.unwrap_or("Global")
+        );
+        let raw = self
+            .generate_raw(
+                sys,
+                json!([{ "role": "user", "parts": [{ "text": prompt }] }]),
+                true,
+                0.2,
+            )
+            .await?;
+        let cleaned = strip_code_fences(&raw);
+        let parsed: Value = serde_json::from_str(&cleaned)
+            .unwrap_or_else(|_| json!({
+                "primary_local": query,
+                "related_terms": [],
+                "international_en": query
+            }));
+        Ok(parsed)
     }
 
     pub async fn test_connection(&self) -> Result<(u128, String)> {
@@ -209,27 +278,43 @@ DEVUELVE EXCLUSIVAMENTE JSON con exactamente esta estructura:
   "ready_to_synthesize": boolean
 }"#;
 
-        let mut contents: Vec<Value> = Vec::new();
         let ctx_str = serde_json::to_string(candidate_context).unwrap_or_else(|_| "{}".to_string());
-        contents.push(json!({
-            "role": "user",
-            "parts": [{
-                "text": format!("Contexto previo del candidato (si ya cargó CV o datos base): {}", ctx_str)
-            }]
-        }));
-        contents.push(json!({
-            "role": "model",
-            "parts": [{
-                "text": "{\"transcript\":null,\"assistant_reply\":\"Entendido, tengo el contexto previo listo.\",\"stage\":\"contexto\",\"progress_pct\":10,\"quick_replies\":[],\"ready_to_synthesize\":false}"
-            }]
-        }));
+        let full_sys = format!(
+            "{}\n\nContexto previo del candidato (si ya cargó CV o datos base): {}",
+            sys, ctx_str
+        );
+
+        let mut contents: Vec<Value> = Vec::new();
+
+        // Ensure strict alternating user -> model turns required by Gemini API
+        if history.first().map(|m| m.role == "assistant").unwrap_or(false) {
+            contents.push(json!({
+                "role": "user",
+                "parts": [{ "text": "Hola, quiero iniciar la entrevista de descubrimiento de perfil." }]
+            }));
+        }
 
         for msg in history {
             let role = if msg.role == "assistant" { "model" } else { "user" };
-            contents.push(json!({
-                "role": role,
-                "parts": [{ "text": msg.content }]
-            }));
+            let last_same = contents
+                .last()
+                .and_then(|v| v.get("role"))
+                .and_then(|r| r.as_str())
+                == Some(role);
+            if last_same {
+                if let Some(parts) = contents
+                    .last_mut()
+                    .and_then(|v| v.get_mut("parts"))
+                    .and_then(|p| p.as_array_mut())
+                {
+                    parts.push(json!({ "text": msg.content }));
+                }
+            } else {
+                contents.push(json!({
+                    "role": role,
+                    "parts": [{ "text": msg.content }]
+                }));
+            }
         }
 
         let mut current_parts: Vec<Value> = Vec::new();
@@ -249,13 +334,28 @@ DEVUELVE EXCLUSIVAMENTE JSON con exactamente esta estructura:
             current_parts.push(json!({ "text": txt }));
         }
 
-        contents.push(json!({
-            "role": "user",
-            "parts": current_parts
-        }));
+        let last_is_user = contents
+            .last()
+            .and_then(|v| v.get("role"))
+            .and_then(|r| r.as_str())
+            == Some("user");
+        if last_is_user {
+            if let Some(parts) = contents
+                .last_mut()
+                .and_then(|v| v.get_mut("parts"))
+                .and_then(|p| p.as_array_mut())
+            {
+                parts.extend(current_parts);
+            }
+        } else {
+            contents.push(json!({
+                "role": "user",
+                "parts": current_parts
+            }));
+        }
 
         let raw = self
-            .generate_raw(sys, Value::Array(contents), true, 0.5)
+            .generate_raw(&full_sys, Value::Array(contents), true, 0.5)
             .await?;
         let cleaned = strip_code_fences(&raw);
         let parsed: InterviewTurnOutput = serde_json::from_str(&cleaned)

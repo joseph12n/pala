@@ -140,6 +140,7 @@ pub struct JobFilter {
     pub country: Option<String>,
     pub city: Option<String>,
     pub location: Option<String>,
+    pub accessible_for: Option<String>,
     pub work_mode: Option<String>,
     pub remote: Option<String>,
     pub job_type: Option<String>,
@@ -228,6 +229,7 @@ pub struct AppSettingsPublic {
     pub env_override: bool,
     pub gemini_model: String,
     pub auto_translate: bool,
+    pub home_country: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -236,6 +238,7 @@ pub struct UpdateSettingsRequest {
     pub clear_api_key: Option<bool>,
     pub gemini_model: Option<String>,
     pub auto_translate: Option<bool>,
+    pub home_country: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

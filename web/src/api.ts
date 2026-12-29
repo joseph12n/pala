@@ -45,6 +45,9 @@ function buildFilterSearchParams(params: JobQueryParams): URLSearchParams {
   if (params.country && params.country !== "all") sp.set("country", params.country);
   if (params.city && params.city.trim()) sp.set("city", params.city.trim());
   if (params.location && params.location.trim()) sp.set("location", params.location.trim());
+  if (params.accessible_for && params.accessible_for !== "all") {
+    sp.set("accessible_for", params.accessible_for);
+  }
   if (params.work_mode && params.work_mode !== "all") sp.set("work_mode", params.work_mode);
   if (params.job_type && params.job_type !== "all") sp.set("job_type", params.job_type);
   if (params.company && params.company.trim()) sp.set("company", params.company.trim());
@@ -130,8 +133,24 @@ export function updateSettings(body: {
   clear_api_key?: boolean;
   gemini_model?: string;
   auto_translate?: boolean;
+  home_country?: string;
 }): Promise<AppSettings> {
   return request("/api/settings", { method: "PUT", body: JSON.stringify(body) });
+}
+export function expandSearchTerms(body: {
+  query: string;
+  country?: string;
+}): Promise<{
+  primary_local: string;
+  related_terms: string[];
+  international_en: string;
+}> {
+  return request("/api/search/expand", { method: "POST", body: JSON.stringify(body) });
+}
+export function deleteRun(id: number, deleteJobs = true): Promise<{ deleted: boolean }> {
+  return request(`/api/runs/${id}?delete_jobs=${deleteJobs ? "true" : "false"}`, {
+    method: "DELETE",
+  });
 }
 export function testGeminiConnection(): Promise<{
   ok: boolean;

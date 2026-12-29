@@ -302,6 +302,58 @@ const US_STATE_CODES: &[&str] = &[
     "VT", "VA", "WA", "WV", "WI", "WY",
 ];
 
+/// Returns major representative cities for a JobSpy country slug so users anywhere in the world
+/// get instant city suggestions even before scraping (never US-centric).
+pub fn major_cities_for_country(slug: &str) -> &'static [&'static str] {
+    match slug {
+        "colombia" => &["Bogotá", "Medellín", "Cali", "Barranquilla", "Cartagena", "Bucaramanga", "Pereira", "Manizales", "Envigado"],
+        "peru" => &["Lima", "Arequipa", "Trujillo", "Cusco", "Piura"],
+        "mexico" => &["Ciudad de México", "Guadalajara", "Monterrey", "Querétaro", "Puebla", "Tijuana", "Mérida"],
+        "argentina" => &["Buenos Aires", "Córdoba", "Rosario", "Mendoza", "La Plata"],
+        "chile" => &["Santiago", "Valparaíso", "Concepción", "Viña del Mar", "Antofagasta"],
+        "brazil" => &["São Paulo", "Río de Janeiro", "Belo Horizonte", "Curitiba", "Porto Alegre", "Florianópolis", "Brasília"],
+        "ecuador" => &["Quito", "Guayaquil", "Cuenca"],
+        "uruguay" => &["Montevideo", "Punta del Este"],
+        "costa rica" => &["San José", "Heredia", "Alajuela"],
+        "panama" => &["Ciudad de Panamá", "David"],
+        "venezuela" => &["Caracas", "Valencia", "Maracaibo"],
+        "spain" => &["Madrid", "Barcelona", "Valencia", "Sevilla", "Málaga", "Bilbao", "Zaragoza"],
+        "uk" => &["London", "Manchester", "Edinburgh", "Bristol", "Birmingham", "Leeds"],
+        "germany" => &["Berlín", "Múnich", "Hamburgo", "Frankfurt", "Colonia"],
+        "france" => &["París", "Lyon", "Toulouse", "Marsella", "Burdeos"],
+        "portugal" => &["Lisboa", "Oporto", "Braga"],
+        "italy" => &["Milán", "Roma", "Turín", "Bolonia"],
+        "netherlands" => &["Ámsterdam", "Róterdam", "Utrecht", "Eindhoven"],
+        "ireland" => &["Dublin", "Cork", "Galway"],
+        "switzerland" => &["Zúrich", "Ginebra", "Basilea"],
+        "poland" => &["Varsovia", "Cracovia", "Breslavia"],
+        "sweden" => &["Estocolmo", "Gotemburgo", "Malmö"],
+        "australia" => &["Sydney", "Melbourne", "Brisbane", "Perth", "Adelaide"],
+        "new zealand" => &["Auckland", "Wellington", "Christchurch"],
+        "canada" => &["Toronto", "Vancouver", "Montreal", "Calgary", "Ottawa"],
+        "usa" => &["New York", "San Francisco", "Austin", "Seattle", "Miami", "Chicago", "Boston", "Denver"],
+        "india" => &["Bengaluru", "Mumbai", "Hyderabad", "Pune", "Delhi"],
+        "singapore" => &["Singapore"],
+        "japan" => &["Tokyo", "Osaka", "Fukuoka"],
+        "united arab emirates" => &["Dubai", "Abu Dhabi"],
+        _ => &[],
+    }
+}
+
+pub fn countries_with_cities() -> Vec<serde_json::Value> {
+    JOBSPY_COUNTRIES
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "slug": c.slug,
+                "label": c.label,
+                "region": c.region,
+                "cities": major_cities_for_country(c.slug)
+            })
+        })
+        .collect()
+}
+
 /// Extract a clean canonical city name from raw portal location strings.
 /// Examples:
 /// - "Medellín, ANT, Colombia" -> Some("Medellín")
