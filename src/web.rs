@@ -1,3 +1,4 @@
+use crate::countries::JOBSPY_COUNTRIES;
 use crate::db::Database;
 use crate::jobspy_client::{run_jobspy_scrape, ScrapeRequest};
 use crate::models::{
@@ -12,25 +13,58 @@ use axum::{
     Json, Router,
 };
 use rust_embed::Embed;
+use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tower_http::cors::CorsLayer;
 
 #[derive(Embed)]
 #[folder = "web/dist"]
 struct WebAssets;
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ScrapeTaskStatus {
+    pub task_id: String,
+    pub phase: String,
+    pub message: String,
+    pub query: String,
+    pub country: Option<String>,
+    pub location: Option<String>,
+    pub portals: Vec<String>,
+    pub started_at_ms: u128,
+    pub elapsed_ms: u128,
+    pub result: Option<Value>,
+    pub error: Option<String>,
+}
+
 pub struct AppState {
     pub db: Database,
+    pub tasks: Mutex<HashMap<String, ScrapeTaskStatus>>,
+}
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
 }
 
 pub async fn start_server(db: Database, host: String, port: u16) -> Result<()> {
-    let state = Arc::new(AppState { db });
+    let state = Arc::new(AppState {
+        db,
+        tasks: Mutex::new(HashMap::new()),
+    });
 
     let api = Router::new()
+        .route("/countries", get(api_countries))
         .route("/stats", get(api_stats))
-        .route("/scrape", post(api_scrape))
+        .route("/facets", get(api_facets))
+        .route("/scrape", post(api_scrape_sync))
+        .route("/scrape/start", post(api_scrape_start))
+        .route("/scrape/status/{task_id}", get(api_scrape_status))
         .route("/jobs", get(api_list_jobs))
         .route("/jobs/bulk-status", post(api_bulk_status))
         .route("/jobs/{id}", get(api_get_job))
@@ -65,6 +99,10 @@ fn err_resp(status: StatusCode, msg: impl ToString) -> (StatusCode, Json<Value>)
     (status, Json(json!({ "error": msg.to_string() })))
 }
 
+async fn api_countries() -> Json<Value> {
+    Json(json!({ "countries": JOBSPY_COUNTRIES }))
+}
+
 async fn api_stats(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -75,39 +113,51 @@ async fn api_stats(
     Ok(Json(serde_json::to_value(stats).unwrap()))
 }
 
-async fn api_scrape(
+async fn api_facets(
+    State(state): State<Arc<AppState>>,
+    Query(filter): Query<JobFilter>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let facets = state
+        .db
+        .get_facets(&filter)
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::to_value(facets).unwrap()))
+}
+
+fn build_scrape_label(req: &ScrapeRequest, resolved_country: Option<&str>, resolved_loc: Option<&str>) -> String {
+    if let Some(lbl) = req.label.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        return lbl.to_string();
+    }
+    let scope = resolved_loc
+        .or(resolved_country)
+        .unwrap_or("Global");
+    format!("{} · {}", req.search_term.trim(), scope)
+}
+
+async fn api_scrape_sync(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ScrapeRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let req_clone = req.clone();
-    let outcome = tokio::task::spawn_blocking(move || run_jobspy_scrape(&req_clone))
+    let outcome = tokio::task::spawn_blocking(move || run_jobspy_scrape(&req_clone, |_, _| {}))
         .await
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e))?
         .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
 
-    let label = req
-        .label
-        .as_deref()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| {
-            let loc = req
-                .location
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .or(req.country_indeed.as_deref())
-                .unwrap_or("Global");
-            format!("{} · {}", req.search_term.trim(), loc)
-        });
+    let label = build_scrape_label(
+        &req,
+        outcome.resolved_country.as_deref(),
+        outcome.resolved_location.as_deref(),
+    );
 
     let ingest = state
         .db
-        .ingest_values(
+        .ingest_values_with_country(
             &outcome.jobs,
             &label,
             Some(req.search_term.trim()),
-            req.location.as_deref().or(req.country_indeed.as_deref()),
+            outcome.resolved_location.as_deref(),
+            outcome.resolved_country.as_deref(),
             None,
         )
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e))?;
@@ -119,10 +169,185 @@ async fn api_scrape(
         "inserted": ingest.inserted,
         "updated": ingest.updated,
         "quarantined": ingest.quarantined,
+        "resolved_country": outcome.resolved_country,
+        "resolved_location": outcome.resolved_location,
         "search_id": outcome.search_id,
         "warnings": outcome.warnings,
         "errors": outcome.errors
     })))
+}
+
+async fn api_scrape_start(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ScrapeRequest>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    if req.search_term.trim().is_empty() {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            "Debes indicar un término de búsqueda",
+        ));
+    }
+
+    let started = now_ms();
+    let task_id = format!("scr-{}", started);
+    let portals = req
+        .site_name
+        .clone()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| vec!["indeed".to_string(), "linkedin".to_string()]);
+
+    let initial = ScrapeTaskStatus {
+        task_id: task_id.clone(),
+        phase: "starting".to_string(),
+        message: "Preparando búsqueda global en portales...".to_string(),
+        query: req.search_term.trim().to_string(),
+        country: req.country.clone().or(req.country_indeed.clone()),
+        location: req.location.clone(),
+        portals: portals.clone(),
+        started_at_ms: started,
+        elapsed_ms: 0,
+        result: None,
+        error: None,
+    };
+
+    {
+        let mut map = state.tasks.lock().unwrap();
+        // Keep last 20 tasks in memory
+        if map.len() > 20 {
+            let mut keys: Vec<_> = map.keys().cloned().collect();
+            keys.sort();
+            for old_k in keys.into_iter().take(10) {
+                map.remove(&old_k);
+            }
+        }
+        map.insert(task_id.clone(), initial.clone());
+    }
+
+    let state_bg = Arc::clone(&state);
+    let tid_bg = task_id.clone();
+    let req_bg = req.clone();
+
+    tokio::spawn(async move {
+        let state_progress = Arc::clone(&state_bg);
+        let tid_progress = tid_bg.clone();
+        let req_exec = req_bg.clone();
+
+        let join_res = tokio::task::spawn_blocking(move || {
+            run_jobspy_scrape(&req_exec, |phase, msg| {
+                if let Ok(mut map) = state_progress.tasks.lock() {
+                    if let Some(t) = map.get_mut(&tid_progress) {
+                        t.phase = phase.to_string();
+                        t.message = msg.to_string();
+                        t.elapsed_ms = now_ms().saturating_sub(t.started_at_ms);
+                    }
+                }
+            })
+        })
+        .await;
+
+        match join_res {
+            Ok(Ok(outcome)) => {
+                if let Ok(mut map) = state_bg.tasks.lock() {
+                    if let Some(t) = map.get_mut(&tid_bg) {
+                        t.phase = "saving".to_string();
+                        t.message = format!(
+                            "Guardando y deduplicando {} ofertas en SQLite...",
+                            outcome.jobs.len()
+                        );
+                        t.elapsed_ms = now_ms().saturating_sub(t.started_at_ms);
+                    }
+                }
+
+                let label = build_scrape_label(
+                    &req_bg,
+                    outcome.resolved_country.as_deref(),
+                    outcome.resolved_location.as_deref(),
+                );
+
+                match state_bg.db.ingest_values_with_country(
+                    &outcome.jobs,
+                    &label,
+                    Some(req_bg.search_term.trim()),
+                    outcome.resolved_location.as_deref(),
+                    outcome.resolved_country.as_deref(),
+                    None,
+                ) {
+                    Ok(ingest) => {
+                        let payload = json!({
+                            "run_id": ingest.run_id,
+                            "label": ingest.label,
+                            "total_raw": ingest.total_raw,
+                            "inserted": ingest.inserted,
+                            "updated": ingest.updated,
+                            "quarantined": ingest.quarantined,
+                            "resolved_country": outcome.resolved_country,
+                            "resolved_location": outcome.resolved_location,
+                            "search_id": outcome.search_id,
+                            "warnings": outcome.warnings,
+                            "errors": outcome.errors
+                        });
+                        if let Ok(mut map) = state_bg.tasks.lock() {
+                            if let Some(t) = map.get_mut(&tid_bg) {
+                                t.phase = "done".to_string();
+                                t.message = format!(
+                                    "Completado: {} scrapeadas · {} nuevas · {} duplicadas · {} en cuarentena",
+                                    ingest.total_raw, ingest.inserted, ingest.updated, ingest.quarantined
+                                );
+                                t.elapsed_ms = now_ms().saturating_sub(t.started_at_ms);
+                                t.result = Some(payload);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        if let Ok(mut map) = state_bg.tasks.lock() {
+                            if let Some(t) = map.get_mut(&tid_bg) {
+                                t.phase = "error".to_string();
+                                t.message = format!("Error guardando en SQLite: {}", e);
+                                t.elapsed_ms = now_ms().saturating_sub(t.started_at_ms);
+                                t.error = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(Err(e)) => {
+                if let Ok(mut map) = state_bg.tasks.lock() {
+                    if let Some(t) = map.get_mut(&tid_bg) {
+                        t.phase = "error".to_string();
+                        t.message = format!("Error consultando portales: {}", e);
+                        t.elapsed_ms = now_ms().saturating_sub(t.started_at_ms);
+                        t.error = Some(e.to_string());
+                    }
+                }
+            }
+            Err(e) => {
+                if let Ok(mut map) = state_bg.tasks.lock() {
+                    if let Some(t) = map.get_mut(&tid_bg) {
+                        t.phase = "error".to_string();
+                        t.message = format!("Error interno de ejecución: {}", e);
+                        t.elapsed_ms = now_ms().saturating_sub(t.started_at_ms);
+                        t.error = Some(e.to_string());
+                    }
+                }
+            }
+        }
+    });
+
+    Ok((StatusCode::ACCEPTED, Json(serde_json::to_value(initial).unwrap())))
+}
+
+async fn api_scrape_status(
+    State(state): State<Arc<AppState>>,
+    Path(task_id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let mut map = state.tasks.lock().unwrap();
+    let Some(task) = map.get_mut(&task_id) else {
+        return Err(err_resp(StatusCode::NOT_FOUND, "Tarea de búsqueda no encontrada"));
+    };
+    if task.phase != "done" && task.phase != "error" {
+        task.elapsed_ms = now_ms().saturating_sub(task.started_at_ms);
+    }
+    Ok(Json(serde_json::to_value(task.clone()).unwrap()))
 }
 
 async fn api_list_jobs(
