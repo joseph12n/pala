@@ -188,7 +188,7 @@ export function SettingsView({
             <input
               type="password"
               className="input mono"
-              placeholder="AIzaSy..."
+              placeholder="Pega tu clave de Google AI Studio..."
               value={apiKeyInput}
               onChange={(e) => setApiKeyInput(e.target.value)}
             />
