@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Bookmark,
+  Building2,
   Calendar,
   CheckCircle2,
   ExternalLink,
@@ -10,7 +11,7 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import type { JobStatus, JobSummary } from "../types";
+import type { JobStatus, JobSummary, WorkMode } from "../types";
 
 interface JobRowProps {
   job: JobSummary;
@@ -19,7 +20,18 @@ interface JobRowProps {
   onToggleSelect: (id: number) => void;
   onOpenDetail: (id: number) => void;
   onQuickStatus: (id: number, status: JobStatus) => void;
+  onCorrelateCompany: (company: string) => void;
+  onCorrelateLocation: (location: string) => void;
+  onCorrelateWorkMode: (mode: WorkMode) => void;
+  onCorrelateAts: (ats: string) => void;
 }
+
+const MODE_META: Record<WorkMode, { label: string; className: string }> = {
+  remoto: { label: "Remoto", className: "chip chip-remote chip-clickable" },
+  hibrido: { label: "Híbrido", className: "chip chip-status-guardado chip-clickable" },
+  presencial: { label: "Presencial", className: "chip chip-clickable" },
+  no_especificado: { label: "Modalidad N/D", className: "chip chip-clickable" },
+};
 
 export function JobRow({
   job,
@@ -28,6 +40,10 @@ export function JobRow({
   onToggleSelect,
   onOpenDetail,
   onQuickStatus,
+  onCorrelateCompany,
+  onCorrelateLocation,
+  onCorrelateWorkMode,
+  onCorrelateAts,
 }: JobRowProps) {
   const bestUrl = job.job_url_direct || job.job_url;
   const scoreTier =
@@ -39,6 +55,8 @@ export function JobRow({
 
   const isQuarantinedOrDiscarded =
     job.status === "slop_auto" || job.status === "descartado";
+
+  const modeInfo = MODE_META[job.work_mode] ?? MODE_META.no_especificado;
 
   return (
     <article
@@ -81,16 +99,45 @@ export function JobRow({
         </div>
 
         <div className="job-company-line">
-          <span className="company-name">{job.company}</span>
-          {job.location && (
+          <button
+            type="button"
+            className="facet-link company-name"
+            title={`Filtrar todas las ofertas de ${job.company}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onCorrelateCompany(job.company);
+            }}
+          >
+            {job.company}
+          </button>
+
+          {job.country && (
             <>
               <span className="dot-sep">·</span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <MapPin size={12} />
-                {job.location}
+              <span className="mono" style={{ fontSize: 11.5 }}>
+                {job.country}
               </span>
             </>
           )}
+
+          {job.location && (
+            <>
+              <span className="dot-sep">·</span>
+              <button
+                type="button"
+                className="facet-link"
+                title={`Filtrar por ubicación: ${job.location}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCorrelateLocation(job.location!);
+                }}
+              >
+                <MapPin size={12} />
+                {job.location}
+              </button>
+            </>
+          )}
+
           {job.seen_count > 1 && (
             <>
               <span className="dot-sep">·</span>
@@ -105,22 +152,41 @@ export function JobRow({
           <p className="job-summary-text">{job.ai_summary}</p>
         )}
 
-        <div className="tag-strip">
+        <div
+          className="tag-strip"
+          onClick={(e) => {
+            e.stopPropagation();
+          }}
+        >
           {job.has_direct_url ? (
-            <span className="chip chip-direct">
+            <button
+              type="button"
+              className="chip chip-direct chip-clickable"
+              title={`Filtrar por ATS: ${job.direct_ats ?? "Enlace directo"}`}
+              onClick={() =>
+                job.direct_ats && onCorrelateAts(job.direct_ats)
+              }
+            >
               <Link2 size={11} />
               {job.direct_ats ?? "Enlace directo"}
-            </span>
+            </button>
           ) : (
             <span className="chip">Portal agregador</span>
           )}
 
-          {job.is_remote && (
-            <span className="chip chip-remote">
+          <button
+            type="button"
+            className={modeInfo.className}
+            title={`Filtrar por modalidad: ${modeInfo.label}`}
+            onClick={() => onCorrelateWorkMode(job.work_mode)}
+          >
+            {job.work_mode === "remoto" ? (
               <Globe size={11} />
-              Remoto
-            </span>
-          )}
+            ) : (
+              <Building2 size={11} />
+            )}
+            {modeInfo.label}
+          </button>
 
           {job.salary_text && (
             <span className="chip chip-salary">{job.salary_text}</span>

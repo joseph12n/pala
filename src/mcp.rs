@@ -198,17 +198,23 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "query_jobs",
-            "description": "Consulta y filtra vacantes almacenadas en SQLite por texto, estado, portal, corrida, remoto, enlace directo o puntaje.",
+            "description": "Consulta y filtra vacantes almacenadas en SQLite por texto (insensible a tildes), país, ubicación, modalidad (remoto/hibrido/presencial), tipo de contrato, empresa, ATS directo, estado, portal, corrida, salario o antigüedad.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "q": { "type": "string" },
                     "status": { "type": "string", "enum": ["nuevo", "guardado", "aplicado", "slop_auto", "descartado", "all"] },
+                    "country": { "type": "string" },
+                    "location": { "type": "string" },
+                    "work_mode": { "type": "string", "enum": ["all", "remoto", "hibrido", "presencial", "no_especificado"] },
+                    "job_type": { "type": "string" },
+                    "company": { "type": "string" },
                     "site": { "type": "string" },
+                    "direct_ats": { "type": "string" },
                     "run_id": { "type": "integer" },
-                    "remote": { "type": "string", "enum": ["all", "remote", "onsite"] },
                     "direct_only": { "type": "boolean" },
                     "has_salary": { "type": "boolean" },
+                    "max_age_days": { "type": "integer" },
                     "sort": { "type": "string", "enum": ["quality", "recent", "slop", "salary"] },
                     "page": { "type": "integer" },
                     "page_size": { "type": "integer" }

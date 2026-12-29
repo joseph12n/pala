@@ -1,3 +1,4 @@
+use crate::countries::{canonical_country, fold_text, infer_country_from_location};
 use crate::models::BlockRule;
 use anyhow::{anyhow, Context, Result};
 use chrono::{NaiveDate, Utc};
@@ -13,10 +14,14 @@ pub struct NormalizedJob {
     pub title: String,
     pub company: String,
     pub company_url: Option<String>,
+    pub company_industry: Option<String>,
+    pub company_rating: Option<f64>,
     pub location: Option<String>,
     pub country: Option<String>,
     pub is_remote: Option<bool>,
+    pub work_mode: String,
     pub job_type: Option<String>,
+    pub job_level: Option<String>,
     pub site: String,
     pub job_url: Option<String>,
     pub job_url_direct: Option<String>,
@@ -30,6 +35,7 @@ pub struct NormalizedJob {
     pub date_posted: Option<String>,
     pub description: Option<String>,
     pub raw_json: String,
+    pub search_norm: String,
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +109,7 @@ const AGGREGATOR_DOMAINS: &[&str] = &[
 
 const DIRECT_ATS_DOMAINS: &[(&str, &str)] = &[
     ("greenhouse.io", "Greenhouse"),
+    ("grnh.se", "Greenhouse"),
     ("lever.co", "Lever"),
     ("ashbyhq.com", "Ashby"),
     ("myworkdayjobs.com", "Workday"),
@@ -119,6 +126,19 @@ const DIRECT_ATS_DOMAINS: &[(&str, &str)] = &[
     ("dover.com", "Dover"),
     ("wellfound.com", "Wellfound"),
     ("ycombinator.com", "YC"),
+    ("applytojob.com", "JazzHR"),
+    ("adp.com", "ADP"),
+    ("isolvedhire.com", "iSolved"),
+    ("avature.net", "Avature"),
+    ("ultipro.com", "UKG"),
+    ("ukg.net", "UKG"),
+    ("paylocity.com", "Paylocity"),
+    ("dayforcehcm.com", "Dayforce"),
+    ("taleo.net", "Taleo"),
+    ("successfactors.com", "SuccessFactors"),
+    ("brassring.com", "BrassRing"),
+    ("amazon.jobs", "Amazon"),
+    ("careers.google.com", "Google"),
 ];
 
 const FAKE_REMOTE_MARKERS: &[&str] = &[
@@ -220,7 +240,6 @@ pub fn parse_json_payload(raw: &str) -> Result<Vec<Value>> {
         return extract_job_array(val);
     }
 
-    // Spillover text wrappers occasionally prepend headers before a JSON array/object
     if let Some(start) = trimmed.find(['[', '{']) {
         if let Some(end) = trimmed.rfind([']', '}']) {
             if end > start {
@@ -243,7 +262,6 @@ pub fn extract_job_array(val: Value) -> Result<Vec<Value>> {
                     return Ok(arr.iter().filter(|v| v.is_object()).cloned().collect());
                 }
             }
-            // Handle MCP tool content wrapper: { content: [{ type: "text", text: "[...]" }] }
             if let Some(Value::Array(content)) = map.get("content") {
                 for item in content {
                     if let Some(text) = item.get("text").and_then(|t| t.as_str()) {
@@ -255,7 +273,6 @@ pub fn extract_job_array(val: Value) -> Result<Vec<Value>> {
                     }
                 }
             }
-            // Single job object
             if map.contains_key("title") || map.contains_key("job_url") {
                 return Ok(vec![Value::Object(map)]);
             }
@@ -296,7 +313,10 @@ fn parse_csv_str(raw: &str) -> Result<Vec<Value>> {
             if let Some(h) = headers.get(i) {
                 let key = h.trim().to_string();
                 let val = field.trim();
-                if val.is_empty() || val.eq_ignore_ascii_case("nan") || val.eq_ignore_ascii_case("none") {
+                if val.is_empty()
+                    || val.eq_ignore_ascii_case("nan")
+                    || val.eq_ignore_ascii_case("none")
+                {
                     map.insert(key, Value::Null);
                 } else {
                     map.insert(key, Value::String(val.to_string()));
@@ -310,7 +330,89 @@ fn parse_csv_str(raw: &str) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-pub fn normalize_job(value: &Value) -> Option<NormalizedJob> {
+pub fn classify_work_mode(
+    site: &str,
+    is_remote_flag: Option<bool>,
+    title: &str,
+    location: Option<&str>,
+    description: Option<&str>,
+) -> (Option<bool>, String) {
+    let title_f = fold_text(title);
+    let loc_f = fold_text(location.unwrap_or(""));
+    let desc_f = fold_text(description.unwrap_or(""));
+
+    let hybrid_hit = title_f.contains("hybrid")
+        || title_f.contains("hibrid")
+        || loc_f.contains("hybrid")
+        || loc_f.contains("hibrid")
+        || desc_f.contains("hybrid work")
+        || desc_f.contains("hybrid schedule")
+        || desc_f.contains("modalidad hibrida")
+        || desc_f.contains("esquema hibrido")
+        || desc_f.contains("trabajo hibrido");
+
+    let onsite_hit = title_f.contains("onsite")
+        || title_f.contains("on-site")
+        || title_f.contains("presencial")
+        || loc_f.contains("onsite")
+        || loc_f.contains("on-site")
+        || loc_f.contains("presencial")
+        || desc_f.contains("100% presencial")
+        || desc_f.contains("presencial obligatorio")
+        || desc_f.contains("100% onsite")
+        || desc_f.contains("on-site required")
+        || desc_f.contains("onsite required");
+
+    let remote_text_hit = title_f.contains("remote")
+        || title_f.contains("remoto")
+        || title_f.contains("teletrabajo")
+        || loc_f.contains("remote")
+        || loc_f.contains("remoto")
+        || loc_f.contains("anywhere")
+        || loc_f.contains("work from home");
+
+    if hybrid_hit {
+        return (Some(false), "hibrido".to_string());
+    }
+    if onsite_hit {
+        return (Some(false), "presencial".to_string());
+    }
+    if is_remote_flag == Some(true) || remote_text_hit {
+        return (Some(true), "remoto".to_string());
+    }
+
+    // LinkedIn always sends `is_remote: false` even when modality is unknown unless explicitly stated
+    if site == "linkedin" && description.map(|d| d.trim().is_empty()).unwrap_or(true) {
+        return (None, "no_especificado".to_string());
+    }
+
+    if is_remote_flag == Some(false) {
+        if location.map(|l| !l.trim().is_empty()).unwrap_or(false) {
+            return (Some(false), "presencial".to_string());
+        }
+        return (Some(false), "no_especificado".to_string());
+    }
+
+    (None, "no_especificado".to_string())
+}
+
+pub fn build_search_norm(parts: &[Option<&str>]) -> String {
+    let mut buf = String::new();
+    for p in parts {
+        if let Some(s) = p {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                if !buf.is_empty() {
+                    buf.push(' ');
+                }
+                buf.push_str(&fold_text(trimmed));
+            }
+        }
+    }
+    buf
+}
+
+pub fn normalize_job(value: &Value, context_country: Option<&str>) -> Option<NormalizedJob> {
     let obj = value.as_object()?;
     let title = pick_str(obj, &["title", "job_title", "position", "role"])?;
     let company = pick_str(obj, &["company", "company_name", "employer"])
@@ -323,7 +425,6 @@ pub fn normalize_job(value: &Value) -> Option<NormalizedJob> {
     let job_url = pick_url(obj, &["job_url", "url", "link", "apply_url"]);
     let mut job_url_direct = pick_url(obj, &["job_url_direct", "direct_url", "company_apply_url"]);
 
-    // If job_url itself is already a direct ATS/company URL and job_url_direct is empty, promote it
     if job_url_direct.is_none() {
         if let Some(ref u) = job_url {
             if !is_aggregator_url(u) {
@@ -348,28 +449,39 @@ pub fn normalize_job(value: &Value) -> Option<NormalizedJob> {
         });
 
     let location = pick_str(obj, &["location", "job_location", "city"]);
-    let country = pick_str(obj, &["country", "country_indeed"])
-        .or_else(|| infer_country_from_location(location.as_deref()));
+    let raw_country = pick_str(obj, &["country", "country_indeed"]);
+    let ctx_canon = context_country.and_then(canonical_country);
+    let allow_us_codes = ctx_canon.is_none() || ctx_canon.as_deref() == Some("USA");
+    let country = raw_country
+        .as_deref()
+        .and_then(canonical_country)
+        .or_else(|| infer_country_from_location(location.as_deref(), allow_us_codes))
+        .or(ctx_canon)
+        .or(raw_country);
 
-    let mut is_remote = pick_bool(obj, &["is_remote", "remote"]);
-    if is_remote.is_none() {
-        let loc_l = location.as_deref().unwrap_or("").to_lowercase();
-        let title_l = title.to_lowercase();
-        if loc_l.contains("remote")
-            || loc_l.contains("remoto")
-            || title_l.contains("remote")
-            || title_l.contains("remoto")
-        {
-            is_remote = Some(true);
-        }
-    }
+    let raw_remote = pick_bool(obj, &["is_remote", "remote"]);
+    let description = pick_str(obj, &["description", "job_description", "summary", "snippet"]);
+    let (is_remote, work_mode) = classify_work_mode(
+        &site,
+        raw_remote,
+        &title,
+        location.as_deref(),
+        description.as_deref(),
+    );
 
-    let job_type = pick_str(obj, &["job_type", "employment_type", "type"]);
-    let company_url = pick_url(obj, &["company_url", "company_url_direct"]);
+    let job_type = pick_str(obj, &["job_type", "employment_type", "type"])
+        .map(|s| normalize_job_type(&s));
+    let job_level = pick_str(obj, &["job_level", "experience_level", "seniority"]);
+    let company_url = pick_url(obj, &["company_url_direct", "company_url"]);
+    let company_industry = pick_str(obj, &["company_industry", "industry"]);
+    let company_rating = pick_f64(obj, &["company_rating"]);
+
     let salary_min = pick_f64(obj, &["min_amount", "salary_min", "min_salary"]);
     let salary_max = pick_f64(obj, &["max_amount", "salary_max", "max_salary"]);
-    let salary_currency = pick_str(obj, &["currency", "salary_currency"]);
-    let salary_interval = pick_str(obj, &["interval", "salary_interval"]);
+    let salary_currency = pick_str(obj, &["currency", "salary_currency"])
+        .map(|c| c.to_ascii_uppercase());
+    let salary_interval = pick_str(obj, &["interval", "salary_interval"])
+        .map(|i| i.to_ascii_lowercase());
     let salary_text = format_salary(
         salary_min,
         salary_max,
@@ -379,7 +491,6 @@ pub fn normalize_job(value: &Value) -> Option<NormalizedJob> {
     .or_else(|| pick_str(obj, &["salary", "salary_text", "compensation"]));
 
     let date_posted = pick_str(obj, &["date_posted", "posted_at", "published_at", "date"]);
-    let description = pick_str(obj, &["description", "job_description", "summary", "snippet"]);
 
     let fingerprint = build_fingerprint(
         &company,
@@ -388,6 +499,21 @@ pub fn normalize_job(value: &Value) -> Option<NormalizedJob> {
         is_remote,
     );
 
+    let search_norm = build_search_norm(&[
+        Some(&title),
+        Some(&company),
+        location.as_deref(),
+        country.as_deref(),
+        Some(&work_mode),
+        job_type.as_deref(),
+        job_level.as_deref(),
+        company_industry.as_deref(),
+        Some(&site),
+        direct_ats.as_deref(),
+        salary_text.as_deref(),
+        description.as_deref(),
+    ]);
+
     let raw_json = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
 
     Some(NormalizedJob {
@@ -395,10 +521,14 @@ pub fn normalize_job(value: &Value) -> Option<NormalizedJob> {
         title,
         company,
         company_url,
+        company_industry,
+        company_rating,
         location,
         country,
         is_remote,
+        work_mode,
         job_type,
+        job_level,
         site,
         job_url,
         job_url_direct,
@@ -412,7 +542,20 @@ pub fn normalize_job(value: &Value) -> Option<NormalizedJob> {
         date_posted,
         description,
         raw_json,
+        search_norm,
     })
+}
+
+fn normalize_job_type(raw: &str) -> String {
+    let f = fold_text(raw).replace(['-', '_', ' '], "");
+    match f.as_str() {
+        "fulltime" | "tiempocompleto" | "jornadacompleta" => "fulltime".to_string(),
+        "parttime" | "mediotiempo" | "tiempoparcial" => "parttime".to_string(),
+        "contract" | "contractor" | "contrato" | "freelance" => "contract".to_string(),
+        "internship" | "intern" | "practicas" | "pasantia" => "internship".to_string(),
+        "temporary" | "temporal" => "temporary".to_string(),
+        _ => raw.trim().to_lowercase(),
+    }
 }
 
 pub fn evaluate_slop(
@@ -424,10 +567,10 @@ pub fn evaluate_slop(
     let mut quality_bonus: i32 = 0;
     let mut reasons: BTreeSet<String> = BTreeSet::new();
 
-    let company_l = job.company.to_lowercase();
-    let title_l = job.title.to_lowercase();
-    let desc_l = job.description.as_deref().unwrap_or("").to_lowercase();
-    let loc_l = job.location.as_deref().unwrap_or("").to_lowercase();
+    let company_f = fold_text(&job.company);
+    let title_f = fold_text(&job.title);
+    let desc_f = fold_text(job.description.as_deref().unwrap_or(""));
+    let loc_f = fold_text(job.location.as_deref().unwrap_or(""));
     let best_url_l = job
         .job_url_direct
         .as_deref()
@@ -437,13 +580,13 @@ pub fn evaluate_slop(
 
     // 1. User blocklist rules (hard quarantine)
     for rule in block_rules {
-        let pat = rule.pattern.trim().to_lowercase();
+        let pat = fold_text(rule.pattern.trim());
         if pat.is_empty() {
             continue;
         }
         let matched = match rule.kind.as_str() {
-            "company" => company_l.contains(&pat),
-            "keyword" => title_l.contains(&pat) || desc_l.contains(&pat),
+            "company" => company_f.contains(&pat),
+            "keyword" => title_f.contains(&pat) || desc_f.contains(&pat),
             "domain" => best_url_l.contains(&pat),
             _ => false,
         };
@@ -454,10 +597,10 @@ pub fn evaluate_slop(
     }
 
     // 2. Missing / vague company
-    if company_l.contains("no especificada")
-        || company_l == "confidential"
-        || company_l == "unknown"
-        || company_l.len() < 2
+    if company_f.contains("no especificada")
+        || company_f == "confidential"
+        || company_f == "unknown"
+        || company_f.len() < 2
     {
         slop_score += 35;
         reasons.insert("Empresa oculta o sin especificar".to_string());
@@ -465,7 +608,7 @@ pub fn evaluate_slop(
 
     // 3. Staffing mills / mass recruiting agencies
     for mill in STAFFING_MILLS {
-        if company_l.contains(mill) {
+        if company_f.contains(mill) {
             slop_score += 45;
             reasons.insert(format!("Consultora / staffing masivo ({})", mill));
             break;
@@ -494,14 +637,15 @@ pub fn evaluate_slop(
     }
 
     // 5. Fake remote contradiction
-    let claims_remote = job.is_remote == Some(true)
-        || title_l.contains("remote")
-        || title_l.contains("remoto")
-        || loc_l.contains("remote")
-        || loc_l.contains("remoto");
-    if claims_remote {
+    let claims_remote = job.work_mode == "remoto"
+        || job.is_remote == Some(true)
+        || title_f.contains("remote")
+        || title_f.contains("remoto")
+        || loc_f.contains("remote")
+        || loc_f.contains("remoto");
+    if claims_remote && !desc_f.is_empty() {
         for marker in FAKE_REMOTE_MARKERS {
-            if desc_l.contains(marker) {
+            if desc_f.contains(marker) {
                 slop_score += 28;
                 reasons.insert(format!("Posible falso remoto (\"{}\")", marker));
                 break;
@@ -511,25 +655,27 @@ pub fn evaluate_slop(
 
     // 6. Scam / low-signal markers
     for marker in SCAM_OR_SLOP_MARKERS {
-        if title_l.contains(marker) || desc_l.contains(marker) {
+        if title_f.contains(marker) || desc_f.contains(marker) {
             slop_score += 45;
             reasons.insert(format!("Señal de baja calidad / comisión ({})", marker));
             break;
         }
     }
 
-    // 7. Vague or AI-cliche descriptions
-    let desc_len = desc_l.trim().len();
+    // 7. Vague or AI-cliche descriptions (do not penalize LinkedIn when fetch_description=false)
+    let desc_len = desc_f.trim().len();
     if desc_len == 0 {
-        slop_score += 18;
-        reasons.insert("Sin descripción scrapeada".to_string());
-    } else if desc_len < 140 {
-        slop_score += 22;
+        if job.site != "linkedin" {
+            slop_score += 12;
+            reasons.insert("Sin descripción scrapeada".to_string());
+        }
+    } else if desc_len < 120 {
+        slop_score += 20;
         reasons.insert("Descripción demasiado corta / vaga".to_string());
     } else {
         let cliche_hits = AI_BUZZWORD_CLICHES
             .iter()
-            .filter(|c| desc_l.contains(**c))
+            .filter(|c| desc_f.contains(**c))
             .count();
         if cliche_hits >= 3 {
             slop_score += 20;
@@ -590,12 +736,12 @@ pub fn build_fingerprint(
 }
 
 fn slug_norm(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+    let folded = fold_text(input);
+    let mut out = String::with_capacity(folded.len());
     let mut prev_space = true;
-    for ch in input.chars() {
-        let lc = ch.to_ascii_lowercase();
-        if lc.is_ascii_alphanumeric() {
-            out.push(lc);
+    for ch in folded.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
             prev_space = false;
         } else if !prev_space {
             out.push(' ');
@@ -638,15 +784,6 @@ fn days_since_posted(raw: Option<&str>) -> Option<i64> {
         }
     }
     None
-}
-
-fn infer_country_from_location(location: Option<&str>) -> Option<String> {
-    let loc = location?.trim();
-    if loc.is_empty() {
-        return None;
-    }
-    let parts: Vec<&str> = loc.split(',').map(|p| p.trim()).filter(|p| !p.is_empty()).collect();
-    parts.last().map(|s| (*s).to_string())
 }
 
 fn pick_str(obj: &Map<String, Value>, keys: &[&str]) -> Option<String> {
