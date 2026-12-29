@@ -270,7 +270,7 @@ fn test_canonical_cities_language_and_career_tables() {
     let (db, path) = temp_db("career");
     let settings = db
         .update_settings(&UpdateSettingsRequest {
-            gemini_api_key: Some("AIzaSyTestKey123456789".to_string()),
+            gemini_api_key: Some("dummy-local-key-000000".to_string()),
             clear_api_key: None,
             gemini_model: Some("gemini-3.5-flash-lite".to_string()),
             auto_translate: Some(true),
