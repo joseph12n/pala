@@ -4,6 +4,7 @@ import {
   Radar,
   RotateCcw,
   Trash2,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -11,30 +12,37 @@ import {
   createBlockRule,
   deleteBlockRule,
   fetchBlocklist,
+  fetchCountries,
+  fetchFacets,
   fetchJobDetail,
   fetchJobs,
   fetchStats,
   patchJob,
-  triggerLiveScrape,
+  pollScrapeStatus,
+  startLiveScrape,
 } from "./api";
 import { BlocklistModal } from "./components/BlocklistModal";
 import { FilterBar } from "./components/FilterBar";
 import { JobDrawer } from "./components/JobDrawer";
 import { JobRow } from "./components/JobRow";
 import { Pagination } from "./components/Pagination";
-import { ScrapePanel } from "./components/ScrapePanel";
+import { ScrapeProgress } from "./components/ScrapeProgress";
+import { SkeletonRows } from "./components/SkeletonRows";
 import { TopBar } from "./components/TopBar";
 import type {
   BlockRule,
+  CountryInfo,
+  FacetsResponse,
   JobDetail,
   JobStatus,
   PaginatedJobs,
-  RemoteFilter,
-  ScrapeRequest,
   ScrapeResponse,
+  ScrapeTaskStatus,
   SortOption,
   StatsResponse,
   StatusFilter,
+  WorkMode,
+  WorkModeFilter,
 } from "./types";
 
 export function App() {
@@ -46,7 +54,9 @@ export function App() {
       : "light";
   });
 
+  const [countries, setCountries] = useState<CountryInfo[]>([]);
   const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [facets, setFacets] = useState<FacetsResponse | null>(null);
   const [data, setData] = useState<PaginatedJobs>({
     items: [],
     total: 0,
@@ -57,18 +67,35 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Filters
+  // Zero hardcoded searches or countries — everything starts neutral/global
   const [status, setStatus] = useState<StatusFilter>("nuevo");
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
+  const [country, setCountry] = useState("all");
+  const [location, setLocation] = useState("");
+  const [debouncedLocation, setDebouncedLocation] = useState("");
+  const [workMode, setWorkMode] = useState<WorkModeFilter>("all");
+  const [jobType, setJobType] = useState("all");
+  const [company, setCompany] = useState("");
   const [site, setSite] = useState("all");
+  const [directAts, setDirectAts] = useState("all");
+  const [currency, setCurrency] = useState("all");
   const [runId, setRunId] = useState<number | null>(null);
-  const [remote, setRemote] = useState<RemoteFilter>("all");
   const [directOnly, setDirectOnly] = useState(false);
   const [hasSalary, setHasSalary] = useState(false);
+  const [maxAgeDays, setMaxAgeDays] = useState<number | null>(null);
+  const [minQuality, setMinQuality] = useState<number | null>(null);
   const [sort, setSort] = useState<SortOption>("quality");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+
+  // Live scraping preferences
+  const [scrapeSites, setScrapeSites] = useState<string[]>(["indeed", "linkedin"]);
+  const [scrapeHoursOld, setScrapeHoursOld] = useState<number>(72);
+  const [scrapeResultsWanted, setScrapeResultsWanted] = useState<number>(15);
+  const [scrapeFetchDesc, setScrapeFetchDesc] = useState<boolean>(false);
+  const [activeTask, setActiveTask] = useState<ScrapeTaskStatus | null>(null);
+  const [lastScrapeResult, setLastScrapeResult] = useState<ScrapeResponse | null>(null);
 
   // Interaction state
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -77,9 +104,6 @@ export function App() {
   const [drawerLoading, setDrawerLoading] = useState(false);
   const [blocklistOpen, setBlocklistOpen] = useState(false);
   const [blockRules, setBlockRules] = useState<BlockRule[]>([]);
-  const [scrapeOpen, setScrapeOpen] = useState(true);
-  const [scraping, setScraping] = useState(false);
-  const [lastScrape, setLastScrape] = useState<ScrapeResponse | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -90,12 +114,26 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    void fetchCountries()
+      .then((res) => setCountries(res.countries))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     const id = window.setTimeout(() => {
       setDebouncedQ(q);
       setPage(1);
-    }, 220);
+    }, 200);
     return () => window.clearTimeout(id);
   }, [q]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setDebouncedLocation(location);
+      setPage(1);
+    }, 200);
+    return () => window.clearTimeout(id);
+  }, [location]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -103,30 +141,41 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 2800);
+    const id = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(id);
   }, [toast]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const queryParams = {
+      q: debouncedQ,
+      status,
+      country,
+      location: debouncedLocation,
+      work_mode: workMode,
+      job_type: jobType,
+      company,
+      site,
+      direct_ats: directAts,
+      currency,
+      run_id: runId,
+      direct_only: directOnly,
+      has_salary: hasSalary,
+      max_age_days: maxAgeDays,
+      min_quality: minQuality,
+      sort,
+      page,
+      page_size: pageSize,
+    };
     try {
-      const [statsRes, jobsRes] = await Promise.all([
+      const [statsRes, facetsRes, jobsRes] = await Promise.all([
         fetchStats(),
-        fetchJobs({
-          q: debouncedQ,
-          status,
-          site,
-          run_id: runId,
-          remote,
-          direct_only: directOnly,
-          has_salary: hasSalary,
-          sort,
-          page,
-          page_size: pageSize,
-        }),
+        fetchFacets(queryParams),
+        fetchJobs(queryParams),
       ]);
       setStats(statsRes);
+      setFacets(facetsRes);
       setData(jobsRes);
       setSelectedIds([]);
       setFocusedIndex(jobsRes.items.length > 0 ? 0 : -1);
@@ -138,11 +187,19 @@ export function App() {
   }, [
     debouncedQ,
     status,
+    country,
+    debouncedLocation,
+    workMode,
+    jobType,
+    company,
     site,
+    directAts,
+    currency,
     runId,
-    remote,
     directOnly,
     hasSalary,
+    maxAgeDays,
+    minQuality,
     sort,
     page,
     pageSize,
@@ -152,17 +209,104 @@ export function App() {
     void loadAll();
   }, [loadAll]);
 
-  const openDetail = useCallback(async (id: number) => {
-    setDrawerLoading(true);
+  // Poll active scrape task every 450ms for live animated progress
+  useEffect(() => {
+    if (!activeTask) return;
+    if (activeTask.phase === "done" || activeTask.phase === "error") return;
+
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await pollScrapeStatus(activeTask.task_id);
+        if (cancelled) return;
+        if (next.phase === "done") {
+          setActiveTask(null);
+          if (next.result) {
+            setLastScrapeResult(next.result);
+            setStatus("nuevo");
+            setRunId(next.result.run_id);
+            setQ("");
+            setDebouncedQ("");
+            setPage(1);
+            showToast(
+              `Corrida #${next.result.run_id}: ${next.result.inserted} nuevas · ${next.result.updated} duplicadas · ${next.result.quarantined} en cuarentena`
+            );
+          }
+          await loadAll();
+        } else if (next.phase === "error") {
+          setActiveTask(null);
+          const msg = next.error || next.message || "Error consultando portales";
+          setError(msg);
+          showToast(msg);
+        } else {
+          setActiveTask(next);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setActiveTask(null);
+          setError(err instanceof Error ? err.message : "Se perdió conexión con la búsqueda");
+        }
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeTask, loadAll, showToast]);
+
+  const handleTriggerScrape = useCallback(async () => {
+    const term = q.trim();
+    if (!term || activeTask) return;
+    setError(null);
+    setLastScrapeResult(null);
     try {
-      const detail = await fetchJobDetail(id);
-      setDrawerJob(detail);
+      const task = await startLiveScrape({
+        search_term: term,
+        country: country !== "all" ? country : undefined,
+        location: location.trim() || undefined,
+        work_mode: workMode,
+        job_type: jobType !== "all" ? jobType : undefined,
+        site_name: scrapeSites,
+        is_remote: workMode === "remoto",
+        hours_old: scrapeHoursOld > 0 ? scrapeHoursOld : undefined,
+        results_wanted: scrapeResultsWanted,
+        fetch_description: scrapeFetchDesc,
+      });
+      setActiveTask(task);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "No se pudo abrir la oferta");
-    } finally {
-      setDrawerLoading(false);
+      const msg = err instanceof Error ? err.message : "No se pudo iniciar la búsqueda";
+      setError(msg);
+      showToast(msg);
     }
-  }, [showToast]);
+  }, [
+    q,
+    activeTask,
+    country,
+    location,
+    workMode,
+    jobType,
+    scrapeSites,
+    scrapeHoursOld,
+    scrapeResultsWanted,
+    scrapeFetchDesc,
+    showToast,
+  ]);
+
+  const openDetail = useCallback(
+    async (id: number) => {
+      setDrawerLoading(true);
+      try {
+        const detail = await fetchJobDetail(id);
+        setDrawerJob(detail);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "No se pudo abrir la oferta");
+      } finally {
+        setDrawerLoading(false);
+      }
+    },
+    [showToast]
+  );
 
   const handleQuickStatus = useCallback(
     async (id: number, nextStatus: JobStatus) => {
@@ -214,33 +358,6 @@ export function App() {
     [selectedIds, loadAll, showToast]
   );
 
-  const handleLiveScrape = useCallback(
-    async (req: ScrapeRequest) => {
-      setScraping(true);
-      setError(null);
-      try {
-        const res = await triggerLiveScrape(req);
-        setLastScrape(res);
-        setStatus("nuevo");
-        setRunId(res.run_id);
-        setQ("");
-        setDebouncedQ("");
-        setPage(1);
-        showToast(
-          `Corrida #${res.run_id}: ${res.inserted} nuevas · ${res.updated} duplicadas · ${res.quarantined} en cuarentena`
-        );
-        await loadAll();
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Error ejecutando JobSpy";
-        setError(msg);
-        showToast(msg);
-      } finally {
-        setScraping(false);
-      }
-    },
-    [loadAll, showToast]
-  );
-
   const openBlocklist = useCallback(async () => {
     setBlocklistOpen(true);
     try {
@@ -280,16 +397,16 @@ export function App() {
   );
 
   const handleBlockCompanyFromDrawer = useCallback(
-    async (company: string) => {
+    async (targetCompany: string) => {
       try {
         const res = await createBlockRule({
           kind: "company",
-          pattern: company,
+          pattern: targetCompany,
           reason: "Bloqueada desde revisión de ofertas",
         });
         setDrawerJob(null);
         showToast(
-          `Empresa "${company}" bloqueada (${res.retroactively_quarantined} ofertas en cuarentena)`
+          `Empresa "${targetCompany}" bloqueada (${res.retroactively_quarantined} ofertas en cuarentena)`
         );
         await loadAll();
       } catch (err) {
@@ -299,7 +416,6 @@ export function App() {
     [loadAll, showToast]
   );
 
-  // Keyboard shortcuts for fast triage
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -376,66 +492,108 @@ export function App() {
   function resetFilters() {
     setQ("");
     setDebouncedQ("");
+    setCountry("all");
+    setLocation("");
+    setDebouncedLocation("");
+    setWorkMode("all");
+    setJobType("all");
+    setCompany("");
     setSite("all");
+    setDirectAts("all");
+    setCurrency("all");
     setRunId(null);
-    setRemote("all");
     setDirectOnly(false);
     setHasSalary(false);
+    setMaxAgeDays(null);
+    setMinQuality(null);
     setSort("quality");
     setPage(1);
   }
+
+  const isScraping = activeTask !== null;
 
   return (
     <div className="app-shell">
       <TopBar
         stats={stats}
-        loading={loading}
-        scrapeOpen={scrapeOpen}
+        loading={loading || isScraping}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onRefresh={() => void loadAll()}
         onOpenBlocklist={() => void openBlocklist()}
-        onToggleScrape={() => setScrapeOpen((v) => !v)}
       />
 
       <main className="container main-content">
-        <ScrapePanel
-          open={scrapeOpen}
-          initialTerm={q}
-          scraping={scraping}
-          lastResult={lastScrape}
-          onClose={() => setScrapeOpen(false)}
-          onSubmit={handleLiveScrape}
-        />
-
         <FilterBar
           searchInputRef={searchInputRef}
           stats={stats}
+          facets={facets}
+          countries={countries}
           status={status}
           q={q}
+          country={country}
+          location={location}
+          workMode={workMode}
+          jobType={jobType}
+          company={company}
           site={site}
+          directAts={directAts}
+          currency={currency}
           runId={runId}
-          remote={remote}
           directOnly={directOnly}
           hasSalary={hasSalary}
+          maxAgeDays={maxAgeDays}
+          minQuality={minQuality}
           sort={sort}
-          portals={stats?.portals ?? []}
           runs={stats?.recent_runs ?? []}
+          scrapeSites={scrapeSites}
+          scrapeHoursOld={scrapeHoursOld}
+          scrapeResultsWanted={scrapeResultsWanted}
+          scrapeFetchDesc={scrapeFetchDesc}
+          scraping={isScraping}
+          onScrapeSitesChange={setScrapeSites}
+          onScrapeHoursOldChange={setScrapeHoursOld}
+          onScrapeResultsWantedChange={setScrapeResultsWanted}
+          onScrapeFetchDescToggle={() => setScrapeFetchDesc((v) => !v)}
+          onTriggerScrape={() => void handleTriggerScrape()}
           onStatusChange={(s) => {
             setStatus(s);
             setPage(1);
           }}
           onQueryChange={setQ}
+          onCountryChange={(c) => {
+            setCountry(c);
+            setLocation("");
+            setDebouncedLocation("");
+            setPage(1);
+          }}
+          onLocationChange={setLocation}
+          onWorkModeChange={(m) => {
+            setWorkMode(m);
+            setPage(1);
+          }}
+          onJobTypeChange={(jt) => {
+            setJobType(jt);
+            setPage(1);
+          }}
+          onCompanyChange={(co) => {
+            setCompany(co);
+            setPage(1);
+          }}
           onSiteChange={(v) => {
             setSite(v);
             setPage(1);
           }}
-          onRunChange={(v) => {
-            setRunId(v);
+          onDirectAtsChange={(v) => {
+            setDirectAts(v);
             setPage(1);
           }}
-          onRemoteChange={(v) => {
-            setRemote(v);
+          onCurrencyChange={(v) => {
+            setCurrency(v);
+            setPage(1);
+          }}
+          onRunChange={(v) => {
+            setRunId(v);
             setPage(1);
           }}
           onDirectOnlyToggle={() => {
@@ -446,12 +604,62 @@ export function App() {
             setHasSalary((v) => !v);
             setPage(1);
           }}
+          onMaxAgeDaysChange={(d) => {
+            setMaxAgeDays(d);
+            setPage(1);
+          }}
+          onMinQualityChange={(mq) => {
+            setMinQuality(mq);
+            setPage(1);
+          }}
           onSortChange={(v) => {
             setSort(v);
             setPage(1);
           }}
           onResetFilters={resetFilters}
         />
+
+        {activeTask && <ScrapeProgress task={activeTask} />}
+
+        {lastScrapeResult && !activeTask && (
+          <div
+            className="callout"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              flexWrap: "wrap",
+              borderColor: "var(--accent-border)",
+            }}
+          >
+            <span>
+              Última búsqueda <strong className="mono">#{lastScrapeResult.run_id}</strong> (
+              <strong>{lastScrapeResult.label}</strong>):{" "}
+              <strong className="mono">{lastScrapeResult.total_raw}</strong> scrapeadas ·{" "}
+              <strong className="mono">{lastScrapeResult.inserted}</strong> nuevas ·{" "}
+              <strong className="mono">{lastScrapeResult.updated}</strong> duplicadas ·{" "}
+              <strong className="mono">{lastScrapeResult.quarantined}</strong> en cuarentena.
+              {lastScrapeResult.errors &&
+                Object.keys(lastScrapeResult.errors).length > 0 && (
+                  <span style={{ color: "var(--danger)", marginLeft: 8 }}>
+                    Portales con error:{" "}
+                    {Object.entries(lastScrapeResult.errors)
+                      .map(([k, v]) => `${k} (${v})`)
+                      .join(", ")}
+                  </span>
+                )}
+            </span>
+            <button
+              type="button"
+              className="btn btn-icon btn-ghost btn-sm"
+              onClick={() => setLastScrapeResult(null)}
+              aria-label="Cerrar resumen"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
 
         {selectedIds.length > 0 && (
           <div className="bulk-bar">
@@ -505,11 +713,13 @@ export function App() {
 
         {error && (
           <div className="callout callout-danger">
-            <strong>Error de conexión con la API local:</strong> {error}
+            <strong>Error:</strong> {error}
           </div>
         )}
 
         <section className="list-frame" aria-label="Listado de ofertas">
+          {(loading || isScraping) && <div className="loading-strip" />}
+
           <div className="list-header">
             <div className="row-check">
               <input
@@ -521,37 +731,45 @@ export function App() {
               />
             </div>
             <div>Score</div>
-            <div>Oferta · Resumen · Señales</div>
+            <div>Oferta · País · Modalidad · Señales</div>
             <div>Fecha · Portal</div>
             <div style={{ textAlign: "right" }}>Enlace · Triage</div>
           </div>
 
-          {loading && data.items.length === 0 ? (
-            <div className="empty-state">
-              <p className="empty-title">Cargando ofertas desde SQLite...</p>
-            </div>
+          {isScraping || (loading && data.items.length === 0) ? (
+            <SkeletonRows count={6} />
           ) : data.items.length === 0 ? (
             <div className="empty-state">
               <p className="empty-title">
-                No hay ofertas en esta vista todavía
+                {q.trim()
+                  ? `Sin coincidencias guardadas para "${q.trim()}"`
+                  : "No hay ofertas para los filtros seleccionados"}
               </p>
               <p className="empty-desc">
                 {q.trim()
-                  ? `No hay ofertas guardadas que coincidan con "${q.trim()}". Puedes scrapear portales en vivo ahora mismo con JobSpy.`
-                  : "Usa el panel superior \"Buscar en portales\" para scrapear en vivo o lanza una búsqueda intensiva desde Antigravity con la skill job-hunter."}
+                  ? "Presiona Enter o el botón inferior para buscar en vivo en los portales con los filtros de país, ubicación y modalidad que elegiste."
+                  : "Escribe cualquier rol, habilidad o área en el buscador superior y presiona \"Buscar en portales\", o ajusta los filtros activos."}
               </p>
-              <div className="filter-row" style={{ justifyContent: "center", marginTop: 4 }}>
+              <div className="filter-row" style={{ justifyContent: "center", marginTop: 6 }}>
+                {q.trim() && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleTriggerScrape()}
+                  >
+                    <Radar size={14} />
+                    <span>
+                      Buscar &quot;{q.trim()}&quot; en portales ahora
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="btn btn-primary"
-                  onClick={() => setScrapeOpen(true)}
+                  className="btn"
+                  onClick={resetFilters}
                 >
-                  <Radar size={14} />
-                  <span>
-                    {q.trim()
-                      ? `Abrir buscador en portales para "${q.trim()}"`
-                      : "Abrir buscador en portales (JobSpy)"}
-                  </span>
+                  <RotateCcw size={13} />
+                  <span>Limpiar filtros</span>
                 </button>
               </div>
             </div>
@@ -565,6 +783,23 @@ export function App() {
                 onToggleSelect={toggleSelectOne}
                 onOpenDetail={(id) => void openDetail(id)}
                 onQuickStatus={(id, st) => void handleQuickStatus(id, st)}
+                onCorrelateCompany={(co) => {
+                  setCompany(co);
+                  setPage(1);
+                }}
+                onCorrelateLocation={(loc) => {
+                  setLocation(loc);
+                  setDebouncedLocation(loc);
+                  setPage(1);
+                }}
+                onCorrelateWorkMode={(m: WorkMode) => {
+                  setWorkMode(m);
+                  setPage(1);
+                }}
+                onCorrelateAts={(ats) => {
+                  setDirectAts(ats);
+                  setPage(1);
+                }}
               />
             ))
           )}
@@ -589,7 +824,7 @@ export function App() {
         onClose={() => setDrawerJob(null)}
         onUpdateStatus={(id, st) => void handleQuickStatus(id, st)}
         onSaveNotes={(id, notes) => void handleSaveNotes(id, notes)}
-        onBlockCompany={(company) => void handleBlockCompanyFromDrawer(company)}
+        onBlockCompany={(co) => void handleBlockCompanyFromDrawer(co)}
       />
 
       <BlocklistModal
