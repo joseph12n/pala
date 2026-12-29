@@ -166,8 +166,8 @@ pala stats [--db <ruta>]
 
 ## Privacidad y seguridad
 
-* **100% local-first:** tu base de datos SQLite (`pala.db`), tus notas, entrevistas, perfiles, hojas de vida y tu `GEMINI_API_KEY` viven **exclusivamente en el directorio local de datos de tu sistema operativo** (`%LOCALAPPDATA%\joseph12n\pala\data\pala.db` en Windows, `~/.local/share/pala/pala.db` en Linux/macOS), completamente fuera de Git.
-* **Loopback + CORS restringido:** `pala serve` escucha únicamente en `127.0.0.1` por defecto y restringe CORS a orígenes `localhost` / `127.0.0.1`.
+* **100% local-first:** por defecto, tu base de datos SQLite (`pala.db`), tus notas, entrevistas, perfiles y hojas de vida se guardan fuera del repositorio en el directorio de datos de aplicaciones resuelto por `directories::ProjectDirs::from("dev", "joseph12n", "pala")` (con respaldo en `data/pala.db` si el sistema no define un directorio de datos, o en la ruta personalizada que indiques con `--db`). Tu `GEMINI_API_KEY` puede suministrarse por variable de entorno (`GEMINI_API_KEY`) o guardarse en tu SQLite local.
+* **Loopback + CORS estricto:** `pala serve` escucha únicamente en `127.0.0.1` por defecto y valida los orígenes CORS mediante parseo estricto de URL (`http`, host exacto `localhost`, `127.0.0.1` o `[::1]`, sin subdominios externos ni credenciales).
 * **Cero telemetría:** no se envían datos a ningún servidor propio; solo se contactan los portales consultados por `mcp-jobspy` y la API oficial de Gemini Studio cuando configuras tu propia clave. Consulta [SECURITY.md](SECURITY.md) para más detalles.
 
 ---
