@@ -905,11 +905,19 @@ export function ExploreView(props: ExploreViewProps) {
               <article
                 key={job.id}
                 className={`feed-row ${idx === focusedIndex ? "focused" : ""}`}
+                tabIndex={0}
                 onClick={() => props.onOpenDetail(job.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    props.onOpenDetail(job.id);
+                  }
+                }}
               >
                 <div
                   style={{ paddingTop: 4 }}
                   onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
                 >
                   <input
                     type="checkbox"
@@ -997,6 +1005,7 @@ export function ExploreView(props: ExploreViewProps) {
                   <div
                     className="feed-subtle-tags"
                     onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
                   >
                     {job.has_direct_url && (
                       <button
@@ -1032,6 +1041,7 @@ export function ExploreView(props: ExploreViewProps) {
                 <div
                   className="feed-actions"
                   onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
                 >
                   {bestUrl ? (
                     <a
