@@ -67,6 +67,12 @@ interface ExploreViewProps {
   q: string;
   country: string;
   city: string;
+  homeCountry: string;
+  accessibleOnly: boolean;
+  includeIntlRemote: boolean;
+  hasGeminiKey: boolean;
+  relatedTerms: string[];
+  expandingTerms: boolean;
   workMode: WorkModeFilter;
   jobType: string;
   company: string;
@@ -94,6 +100,9 @@ interface ExploreViewProps {
   onQueryChange: (q: string) => void;
   onCountryChange: (c: string) => void;
   onCityChange: (c: string) => void;
+  onAccessibleOnlyToggle: () => void;
+  onIncludeIntlRemoteToggle: () => void;
+  onExpandRelated: () => void;
   onWorkModeChange: (m: WorkModeFilter) => void;
   onJobTypeChange: (jt: string) => void;
   onCompanyChange: (co: string) => void;
@@ -137,6 +146,12 @@ export function ExploreView(props: ExploreViewProps) {
     q,
     country,
     city,
+    homeCountry,
+    accessibleOnly,
+    includeIntlRemote,
+    hasGeminiKey,
+    relatedTerms,
+    expandingTerms,
     workMode,
     jobType,
     company,
@@ -211,6 +226,11 @@ export function ExploreView(props: ExploreViewProps) {
   if (hasSalary) activeTags.push({ label: "Con salario", onRemove: props.onHasSalaryToggle });
   if (maxAgeDays) activeTags.push({ label: `≤ ${maxAgeDays}d`, onRemove: () => props.onMaxAgeDaysChange(null) });
   if (minQuality) activeTags.push({ label: `Score ≥ ${minQuality}`, onRemove: () => props.onMinQualityChange(null) });
+
+  const effectiveCountrySlug = country !== "all" ? country : homeCountry;
+  const effectiveCountryInfo = countries.find((c) => c.slug === effectiveCountrySlug);
+  const homeCountryLabel =
+    countries.find((c) => c.slug === homeCountry)?.label ?? homeCountry;
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -320,6 +340,24 @@ export function ExploreView(props: ExploreViewProps) {
             )}
           </div>
 
+          {hasGeminiKey && q.trim().length >= 2 && (
+            <button
+              type="button"
+              className="btn"
+              style={{ height: 38 }}
+              disabled={expandingTerms || isScraping}
+              onClick={props.onExpandRelated}
+              title="Sugerir cargos y términos relacionados con Gemini"
+            >
+              {expandingTerms ? (
+                <Loader2 size={13} style={{ animation: "spin 0.9s linear infinite" }} />
+              ) : (
+                <Sparkles size={13} />
+              )}
+              <span>Relacionados</span>
+            </button>
+          )}
+
           <button
             type="submit"
             className="btn btn-primary"
@@ -350,6 +388,8 @@ export function ExploreView(props: ExploreViewProps) {
 
           <CityPicker
             cities={facets?.cities ?? []}
+            suggestedCities={effectiveCountryInfo?.cities ?? []}
+            countryLabel={effectiveCountryInfo?.label}
             value={city}
             onChange={props.onCityChange}
           />
@@ -373,7 +413,48 @@ export function ExploreView(props: ExploreViewProps) {
               </button>
             ))}
           </div>
+
+          {homeCountry && country === "all" && (
+            <button
+              type="button"
+              className={`quiet-badge ${accessibleOnly ? "sage" : ""}`}
+              style={{ height: 34, padding: "0 11px", fontSize: 12.5 }}
+              onClick={props.onAccessibleOnlyToggle}
+              title={`Muestra ofertas locales en ${homeCountryLabel} + ofertas remotas accesibles de cualquier país (oculta presenciales en el extranjero)`}
+            >
+              {accessibleOnly ? "✓ " : ""}Accesibles desde {homeCountryLabel}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`quiet-badge ${includeIntlRemote ? "sage" : ""}`}
+            style={{ height: 34, padding: "0 11px", fontSize: 12.5 }}
+            onClick={props.onIncludeIntlRemoteToggle}
+            title="Al buscar en portales, además de tu país busca vacantes remotas en España, UK, Brasil y EE. UU."
+          >
+            {includeIntlRemote ? "✓ " : ""}+ Remoto internacional
+          </button>
         </div>
+
+        {relatedTerms.length > 0 && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", padding: "2px 4px" }}>
+            <span style={{ fontSize: 11.5, color: "var(--ink-3)" }}>Relacionados:</span>
+            {relatedTerms.map((term) => (
+              <button
+                key={term}
+                type="button"
+                className="quiet-badge"
+                onClick={() => {
+                  props.onQueryChange(term);
+                  props.onTriggerScrape(term);
+                }}
+              >
+                {term}
+              </button>
+            ))}
+          </div>
+        )}
       </form>
 
       {/* Status Tabs + Popover for Deep Filters & Portals */}

@@ -886,9 +886,17 @@ impl Database {
         Ok(out)
     }
 
-    pub fn delete_run(&self, id: i64) -> Result<bool> {
-        let conn = self.connect()?;
-        let n = conn.execute("DELETE FROM search_runs WHERE id = ?1", params![id])?;
+    pub fn delete_run(&self, id: i64, delete_jobs: bool) -> Result<bool> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction()?;
+        if delete_jobs {
+            tx.execute(
+                "DELETE FROM jobs WHERE search_run_id = ?1 AND status NOT IN ('guardado', 'aplicado')",
+                params![id],
+            )?;
+        }
+        let n = tx.execute("DELETE FROM search_runs WHERE id = ?1", params![id])?;
+        tx.commit()?;
         Ok(n > 0)
     }
 
@@ -1198,6 +1206,31 @@ fn build_where_clause(filter: &JobFilter, omit_dim: Option<&str>) -> (String, Ve
             if !trimmed.is_empty() && trimmed != "all" && trimmed != "global" {
                 let canon = canonical_country(trimmed).unwrap_or_else(|| trimmed.to_string());
                 where_clauses.push("lower(COALESCE(j.country,'')) = lower(?)".to_string());
+                bind_values.push(SqlValue::Text(canon));
+            }
+        }
+    }
+
+    // Smart geographic eligibility: all offers in user's home country + genuinely remote offers
+    // from any other country (excluding foreign onsite/hybrid and strict foreign residency traps).
+    let explicit_country_active = filter
+        .country
+        .as_deref()
+        .map(|s| {
+            let t = s.trim();
+            !t.is_empty() && t != "all" && t != "global"
+        })
+        .unwrap_or(false);
+
+    if !explicit_country_active {
+        if let Some(ref home) = filter.accessible_for {
+            let trimmed = home.trim();
+            if !trimmed.is_empty() && trimmed != "all" && trimmed != "global" {
+                let canon = canonical_country(trimmed).unwrap_or_else(|| trimmed.to_string());
+                where_clauses.push(
+                    "(lower(COALESCE(j.country,'')) = lower(?) OR (j.work_mode = 'remoto' AND lower(j.slop_reasons_json) NOT LIKE '%falso remoto%' AND j.search_norm NOT LIKE '%us citizens only%' AND j.search_norm NOT LIKE '%must reside in the us%' AND j.search_norm NOT LIKE '%security clearance required%'))"
+                        .to_string(),
+                );
                 bind_values.push(SqlValue::Text(canon));
             }
         }

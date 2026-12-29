@@ -272,12 +272,14 @@ fn test_canonical_cities_language_and_career_tables() {
         .update_settings(&UpdateSettingsRequest {
             gemini_api_key: Some("AIzaSyTestKey123456789".to_string()),
             clear_api_key: None,
-            gemini_model: Some("gemini-2.5-flash".to_string()),
+            gemini_model: Some("gemini-3.5-flash-lite".to_string()),
             auto_translate: Some(true),
+            home_country: Some("colombia".to_string()),
         })
         .unwrap();
     assert!(settings.has_api_key);
-    assert_eq!(settings.gemini_model, "gemini-2.5-flash");
+    assert_eq!(settings.gemini_model, "gemini-3.5-flash-lite");
+    assert_eq!(settings.home_country, "colombia");
     assert!(settings.auto_translate);
 
     let p = db

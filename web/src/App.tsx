@@ -5,6 +5,7 @@ import { Toaster, toast } from "sonner";
 import {
   bulkUpdateStatus,
   createBlockRule,
+  expandSearchTerms,
   fetchCountries,
   fetchFacets,
   fetchJobDetail,
@@ -16,6 +17,7 @@ import {
   pollScrapeStatus,
   startLiveScrape,
   translateJob,
+  updateSettings,
 } from "./api";
 import { CommandPalette } from "./components/CommandPalette";
 import { ExploreView } from "./components/ExploreView";
@@ -40,6 +42,44 @@ import type {
   StatusFilter,
   WorkModeFilter,
 } from "./types";
+
+function detectBrowserCountrySlug(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    const map: Record<string, string> = {
+      "America/Bogota": "colombia",
+      "America/Lima": "peru",
+      "America/Mexico_City": "mexico",
+      "America/Monterrey": "mexico",
+      "America/Guadalajara": "mexico",
+      "America/Argentina/Buenos_Aires": "argentina",
+      "America/Santiago": "chile",
+      "America/Sao_Paulo": "brazil",
+      "America/Guayaquil": "ecuador",
+      "America/Montevideo": "uruguay",
+      "America/Costa_Rica": "costa rica",
+      "America/Panama": "panama",
+      "America/Caracas": "venezuela",
+      "Europe/Madrid": "spain",
+      "Europe/London": "uk",
+      "Europe/Berlin": "germany",
+      "Europe/Paris": "france",
+      "Europe/Lisbon": "portugal",
+      "Australia/Sydney": "australia",
+      "Australia/Melbourne": "australia",
+      "Australia/Brisbane": "australia",
+      "Australia/Perth": "australia",
+      "America/Toronto": "canada",
+      "America/Vancouver": "canada",
+      "America/New_York": "usa",
+      "America/Los_Angeles": "usa",
+      "America/Chicago": "usa",
+    };
+    return map[tz] ?? "";
+  } catch {
+    return "";
+  }
+}
 
 export function App() {
   const [theme, setTheme] = useState<"light" | "dark">(() => {
@@ -75,6 +115,10 @@ export function App() {
   const [debouncedQ, setDebouncedQ] = useState("");
   const [country, setCountry] = useState("all");
   const [city, setCity] = useState("");
+  const [accessibleOnly, setAccessibleOnly] = useState(true);
+  const [includeIntlRemote, setIncludeIntlRemote] = useState(true);
+  const [relatedTerms, setRelatedTerms] = useState<string[]>([]);
+  const [expandingTerms, setExpandingTerms] = useState(false);
   const [workMode, setWorkMode] = useState<WorkModeFilter>("all");
   const [jobType, setJobType] = useState("all");
   const [company, setCompany] = useState("");
@@ -128,10 +172,22 @@ export function App() {
 
   useEffect(() => {
     void Promise.all([fetchCountries(), fetchSettings(), fetchProfiles()])
-      .then(([cRes, sRes, pRes]) => {
+      .then(async ([cRes, sRes, pRes]) => {
         setCountries(cRes.countries);
-        setSettings(sRes);
         setProfiles(pRes.profiles);
+        if (!sRes.home_country) {
+          const detected = detectBrowserCountrySlug();
+          if (detected) {
+            try {
+              const saved = await updateSettings({ home_country: detected });
+              setSettings(saved);
+              return;
+            } catch {
+              // fallback below
+            }
+          }
+        }
+        setSettings(sRes);
       })
       .catch(() => {});
   }, []);
@@ -146,11 +202,14 @@ export function App() {
 
   const loadExplore = useCallback(async () => {
     setLoading(true);
+    const homeCountry = settings?.home_country ?? "";
     const params = {
       q: debouncedQ,
       status,
       country,
       city,
+      accessible_for:
+        country === "all" && accessibleOnly && homeCountry ? homeCountry : undefined,
       work_mode: workMode,
       job_type: jobType,
       company,
@@ -187,6 +246,8 @@ export function App() {
     status,
     country,
     city,
+    accessibleOnly,
+    settings?.home_country,
     workMode,
     jobType,
     company,
@@ -260,7 +321,9 @@ export function App() {
     ) => {
       const term = (overrideTerm ?? q).trim();
       if (!term || activeTask) return;
-      const effCountry = overrideCountry ?? country;
+      const effCountry =
+        overrideCountry ??
+        (country !== "all" ? country : settings?.home_country || "all");
       const effCity = overrideCity ?? city;
       const effMode = overrideMode ?? workMode;
 
@@ -277,6 +340,7 @@ export function App() {
           hours_old: scrapeHoursOld > 0 ? scrapeHoursOld : undefined,
           results_wanted: scrapeResultsWanted,
           fetch_description: scrapeFetchDesc,
+          include_international_remote: includeIntlRemote && !effCity.trim(),
         });
         setActiveTask(task);
       } catch (err) {
@@ -287,6 +351,7 @@ export function App() {
       q,
       activeTask,
       country,
+      settings?.home_country,
       city,
       workMode,
       jobType,
@@ -294,8 +359,32 @@ export function App() {
       scrapeHoursOld,
       scrapeResultsWanted,
       scrapeFetchDesc,
+      includeIntlRemote,
     ]
   );
+
+  const handleExpandRelated = useCallback(async () => {
+    const term = q.trim();
+    if (!term || expandingTerms) return;
+    setExpandingTerms(true);
+    try {
+      const ctrySlug = country !== "all" ? country : settings?.home_country || "";
+      const ctryLabel = countries.find((c) => c.slug === ctrySlug)?.label;
+      const res = await expandSearchTerms({ query: term, country: ctryLabel });
+      const unique = Array.from(
+        new Set(
+          [...res.related_terms, res.international_en]
+            .map((s) => s.trim())
+            .filter((s) => s && s.toLowerCase() !== term.toLowerCase())
+        )
+      ).slice(0, 5);
+      setRelatedTerms(unique);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudieron sugerir relacionados");
+    } finally {
+      setExpandingTerms(false);
+    }
+  }, [q, expandingTerms, country, settings?.home_country, countries]);
 
   const handleActivateProfile = useCallback(
     (p: ProfileRecord, runScrapeNow = false) => {
@@ -564,6 +653,12 @@ export function App() {
                 q={q}
                 country={country}
                 city={city}
+                homeCountry={settings?.home_country ?? ""}
+                accessibleOnly={accessibleOnly}
+                includeIntlRemote={includeIntlRemote}
+                hasGeminiKey={Boolean(settings?.has_api_key)}
+                relatedTerms={relatedTerms}
+                expandingTerms={expandingTerms}
                 workMode={workMode}
                 jobType={jobType}
                 company={company}
@@ -598,6 +693,12 @@ export function App() {
                   setCity(c);
                   setPage(1);
                 }}
+                onAccessibleOnlyToggle={() => {
+                  setAccessibleOnly((v) => !v);
+                  setPage(1);
+                }}
+                onIncludeIntlRemoteToggle={() => setIncludeIntlRemote((v) => !v)}
+                onExpandRelated={() => void handleExpandRelated()}
                 onWorkModeChange={(m) => {
                   setWorkMode(m);
                   setPage(1);
@@ -704,6 +805,7 @@ export function App() {
             {section === "settings" && (
               <SettingsView
                 settings={settings}
+                countries={countries}
                 runs={stats?.recent_runs ?? []}
                 onSettingsUpdated={setSettings}
                 onBlocklistChanged={loadExplore}

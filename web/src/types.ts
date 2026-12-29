@@ -16,6 +16,7 @@ export interface CountryInfo {
   slug: string;
   label: string;
   region: string;
+  cities?: string[];
 }
 
 export interface FacetItem {
@@ -144,6 +145,7 @@ export interface JobQueryParams {
   country?: string;
   city?: string;
   location?: string;
+  accessible_for?: string;
   work_mode?: WorkModeFilter;
   job_type?: string;
   company?: string;
@@ -172,6 +174,8 @@ export interface ScrapeRequest {
   hours_old?: number;
   results_wanted?: number;
   fetch_description?: boolean;
+  include_international_remote?: boolean;
+  international_hubs?: string[];
   label?: string;
 }
 
@@ -218,6 +222,7 @@ export interface AppSettings {
   env_override: boolean;
   gemini_model: string;
   auto_translate: boolean;
+  home_country: string;
 }
 
 export interface CandidateExperience {
