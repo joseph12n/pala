@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
 #[derive(Embed)]
 #[folder = "web/dist"]
@@ -79,10 +79,20 @@ pub async fn start_server(db: Database, host: String, port: u16) -> Result<()> {
         .route("/runs/{id}", delete(api_delete_run))
         .merge(career_routes());
 
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin, _req| {
+            let Ok(s) = origin.to_str() else {
+                return false;
+            };
+            s.starts_with("http://127.0.0.1") || s.starts_with("http://localhost")
+        }))
+        .allow_methods(Any)
+        .allow_headers(Any);
+
     let app = Router::new()
         .nest("/api", api)
         .fallback(serve_static)
-        .layer(CorsLayer::permissive())
+        .layer(cors)
         .with_state(state);
 
     let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
