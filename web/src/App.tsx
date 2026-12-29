@@ -225,6 +225,8 @@ export function App() {
             setLastScrapeResult(next.result);
             setStatus("nuevo");
             setRunId(next.result.run_id);
+            setQ("");
+            setDebouncedQ("");
             setPage(1);
             showToast(
               `Corrida #${next.result.run_id}: ${next.result.inserted} nuevas · ${next.result.updated} duplicadas · ${next.result.quarantined} en cuarentena`

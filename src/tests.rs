@@ -77,6 +77,10 @@ fn test_work_mode_and_ats_detection() {
         classify_work_mode("indeed", Some(true), "Product Designer", Some("Remote, Colombia"), None).1,
         "remoto"
     );
+    assert_eq!(
+        classify_work_mode("indeed", Some(false), "Frontend Developer", Some("Desde casa, Colombia"), None).1,
+        "remoto"
+    );
 
     assert_eq!(detect_direct_ats("https://grnh.se/y95zvhi54us").as_deref(), Some("Greenhouse"));
     assert_eq!(

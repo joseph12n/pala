@@ -496,6 +496,7 @@ export function FilterBar({
           <button
             type="button"
             className={`toggle-pill ${advancedOpen || advancedCount > 0 ? "active" : ""}`}
+            aria-expanded={advancedOpen}
             onClick={() => setAdvancedOpen((v) => !v)}
             style={{ marginLeft: "auto" }}
           >

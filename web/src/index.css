@@ -1177,6 +1177,13 @@ kbd {
   font-size: 13px;
   font-weight: 500;
   box-shadow: var(--shadow-modal);
+  pointer-events: none;
+}
+
+[data-theme="dark"] .toast {
+  background: #1e232b;
+  color: var(--ink);
+  border-color: var(--border-strong);
 }
 
 @keyframes spin {
