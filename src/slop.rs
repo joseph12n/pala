@@ -1,4 +1,6 @@
-use crate::countries::{canonical_country, fold_text, infer_country_from_location};
+use crate::countries::{
+    canonical_country, extract_canonical_city, fold_text, infer_country_from_location,
+};
 use crate::models::BlockRule;
 use anyhow::{anyhow, Context, Result};
 use chrono::{NaiveDate, Utc};
@@ -17,9 +19,11 @@ pub struct NormalizedJob {
     pub company_industry: Option<String>,
     pub company_rating: Option<f64>,
     pub location: Option<String>,
+    pub city: Option<String>,
     pub country: Option<String>,
     pub is_remote: Option<bool>,
     pub work_mode: String,
+    pub language: String,
     pub job_type: Option<String>,
     pub job_level: Option<String>,
     pub site: String,
@@ -178,6 +182,25 @@ const SCAM_OR_SLOP_MARKERS: &[&str] = &[
     "pay to apply",
     "crypto trading signal",
     "whatsapp only",
+];
+
+const DATA_HARVEST_MARKERS: &[&str] = &[
+    "talent pool",
+    "talent community",
+    "general application",
+    "future openings",
+    "submit your resume for future",
+    "always hiring",
+    "evergreen requisition",
+    "evergreen role",
+    "base de datos de candidatos",
+    "no active opening",
+    "train ai models",
+    "training ai models",
+    "rate ai responses",
+    "ai data trainer",
+    "search engine evaluator",
+    "multiple positions available",
 ];
 
 const AI_BUZZWORD_CLICHES: &[&str] = &[
@@ -458,6 +481,7 @@ pub fn normalize_job(value: &Value, context_country: Option<&str>) -> Option<Nor
         });
 
     let location = pick_str(obj, &["location", "job_location", "city"]);
+    let city = extract_canonical_city(location.as_deref());
     let raw_country = pick_str(obj, &["country", "country_indeed"]);
     let ctx_canon = context_country.and_then(canonical_country);
     let allow_us_codes = ctx_canon.is_none() || ctx_canon.as_deref() == Some("USA");
@@ -470,6 +494,7 @@ pub fn normalize_job(value: &Value, context_country: Option<&str>) -> Option<Nor
 
     let raw_remote = pick_bool(obj, &["is_remote", "remote"]);
     let description = pick_str(obj, &["description", "job_description", "summary", "snippet"]);
+    let language = detect_language(&title, description.as_deref());
     let (is_remote, work_mode) = classify_work_mode(
         &site,
         raw_remote,
@@ -511,6 +536,7 @@ pub fn normalize_job(value: &Value, context_country: Option<&str>) -> Option<Nor
     let search_norm = build_search_norm(&[
         Some(&title),
         Some(&company),
+        city.as_deref(),
         location.as_deref(),
         country.as_deref(),
         Some(&work_mode),
@@ -533,9 +559,11 @@ pub fn normalize_job(value: &Value, context_country: Option<&str>) -> Option<Nor
         company_industry,
         company_rating,
         location,
+        city,
         country,
         is_remote,
         work_mode,
+        language,
         job_type,
         job_level,
         site,
@@ -662,11 +690,19 @@ pub fn evaluate_slop(
         }
     }
 
-    // 6. Scam / low-signal markers
+    // 6. Scam / low-signal / data-harvesting markers
     for marker in SCAM_OR_SLOP_MARKERS {
         if title_f.contains(marker) || desc_f.contains(marker) {
             slop_score += 45;
             reasons.insert(format!("Señal de baja calidad / comisión ({})", marker));
+            break;
+        }
+    }
+
+    for marker in DATA_HARVEST_MARKERS {
+        if title_f.contains(marker) || desc_f.contains(marker) {
+            slop_score += 32;
+            reasons.insert(format!("Posible vacante trampa / banco de CVs ({})", marker));
             break;
         }
     }
@@ -922,6 +958,82 @@ fn format_salary(
         _ => "",
     };
     Some(format!("{} {}{}", curr, range, suffix))
+}
+
+pub fn detect_language(title: &str, description: Option<&str>) -> String {
+    let sample = format!("{} {}", title, description.unwrap_or(""));
+    let folded = fold_text(&sample);
+    let words: Vec<&str> = folded
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 2)
+        .take(200)
+        .collect();
+    if words.is_empty() {
+        return "unknown".to_string();
+    }
+    let es_hits = words
+        .iter()
+        .filter(|w| {
+            matches!(
+                **w,
+                "para"
+                    | "con"
+                    | "experiencia"
+                    | "empresa"
+                    | "trabajo"
+                    | "equipo"
+                    | "requisitos"
+                    | "funciones"
+                    | "buscamos"
+                    | "conocimientos"
+                    | "desarrollo"
+                    | "habilidades"
+                    | "ofrecemos"
+                    | "beneficios"
+                    | "remoto"
+                    | "presencial"
+                    | "contrato"
+                    | "salario"
+                    | "diseno"
+                    | "ingeniero"
+            )
+        })
+        .count();
+    let en_hits = words
+        .iter()
+        .filter(|w| {
+            matches!(
+                **w,
+                "the"
+                    | "and"
+                    | "with"
+                    | "experience"
+                    | "team"
+                    | "requirements"
+                    | "responsibilities"
+                    | "skills"
+                    | "working"
+                    | "years"
+                    | "role"
+                    | "company"
+                    | "benefits"
+                    | "strong"
+                    | "ability"
+                    | "engineer"
+                    | "developer"
+                    | "looking"
+                    | "qualifications"
+                    | "position"
+            )
+        })
+        .count();
+    if en_hits >= es_hits + 2 || (en_hits >= 2 && es_hits == 0) {
+        "en".to_string()
+    } else if es_hits >= 1 {
+        "es".to_string()
+    } else {
+        "unknown".to_string()
+    }
 }
 
 pub fn excerpt(text: Option<&str>, max_chars: usize) -> String {

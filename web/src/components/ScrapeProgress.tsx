@@ -6,7 +6,7 @@ interface ScrapeProgressProps {
 }
 
 const PHASES: { key: ScrapeTaskStatus["phase"]; label: string }[] = [
-  { key: "connecting", label: "Conectar JobSpy MCP" },
+  { key: "connecting", label: "Conectar JobSpy" },
   { key: "scraping", label: "Consultar portales" },
   { key: "normalizing", label: "Normalizar y anti-slop" },
   { key: "saving", label: "Guardar en SQLite" },
@@ -36,54 +36,74 @@ export function ScrapeProgress({ task }: ScrapeProgressProps) {
 
   return (
     <section
-      className="progress-card"
+      className="progress-banner"
       role="status"
       aria-live="polite"
       aria-label="Progreso de búsqueda en portales"
     >
-      <div className="progress-rail">
-        <div className="progress-rail-bar" />
+      <div className="progress-bar-track">
+        <div className="progress-bar-fill" />
       </div>
 
-      <div className="progress-top">
-        <div className="progress-title-row">
-          <span className="live-dot" />
-          <Radar size={15} style={{ color: "var(--accent)" }} />
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 9, fontWeight: 600 }}>
+          <Radar size={15} style={{ color: "var(--sage)" }} />
           <span>{task.message}</span>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className="chip mono">
-            <Loader2
-              size={11}
-              style={{ animation: "spin 0.9s linear infinite" }}
-            />
+          <span className="quiet-badge mono">
+            <Loader2 size={11} style={{ animation: "spin 0.9s linear infinite" }} />
             {secs}s
           </span>
           {task.portals.map((p) => (
-            <span key={p} className="chip chip-direct mono">
+            <span key={p} className="quiet-badge sage mono">
               {p}
             </span>
           ))}
         </div>
       </div>
 
-      <div className="progress-steps">
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          flexWrap: "wrap",
+          fontSize: 12,
+          color: "var(--ink-3)",
+        }}
+      >
         {PHASES.map((step, idx) => {
           const isDone = idx < currentIdx;
           const isActive = idx === currentIdx;
           return (
             <span
               key={step.key}
-              className={`step-pill ${isActive ? "active" : isDone ? "done" : ""}`}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+                color: isActive
+                  ? "var(--ink)"
+                  : isDone
+                    ? "var(--sage)"
+                    : "var(--ink-3)",
+                fontWeight: isActive ? 600 : 400,
+              }}
             >
               {isDone ? (
-                <Check size={11} />
+                <Check size={12} />
               ) : isActive ? (
-                <Loader2
-                  size={11}
-                  style={{ animation: "spin 0.9s linear infinite" }}
-                />
+                <Loader2 size={11} style={{ animation: "spin 0.9s linear infinite" }} />
               ) : (
                 <span className="mono">{idx + 1}.</span>
               )}
@@ -92,8 +112,8 @@ export function ScrapeProgress({ task }: ScrapeProgressProps) {
           );
         })}
 
-        <span style={{ marginLeft: "auto", fontSize: 11.5 }}>
-          Consulta: <strong style={{ color: "var(--ink)" }}>{task.query}</strong>
+        <span style={{ marginLeft: "auto" }}>
+          <strong style={{ color: "var(--ink)" }}>{task.query}</strong>
           {task.country ? ` · ${task.country}` : " · Global"}
           {task.location ? ` · ${task.location}` : ""}
         </span>

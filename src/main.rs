@@ -1,5 +1,7 @@
 mod countries;
 mod db;
+mod db_career;
+mod gemini;
 mod jobspy_client;
 mod mcp;
 mod models;
@@ -7,6 +9,7 @@ mod slop;
 #[cfg(test)]
 mod tests;
 mod web;
+mod web_career;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};

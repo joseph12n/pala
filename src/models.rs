@@ -8,14 +8,17 @@ pub struct JobSummary {
     pub search_run_id: Option<i64>,
     pub run_label: Option<String>,
     pub title: String,
+    pub title_es: Option<String>,
     pub company: String,
     pub company_url: Option<String>,
     pub company_industry: Option<String>,
     pub company_rating: Option<f64>,
     pub location: Option<String>,
+    pub city: Option<String>,
     pub country: Option<String>,
     pub is_remote: Option<bool>,
     pub work_mode: String,
+    pub language: String,
     pub job_type: Option<String>,
     pub job_level: Option<String>,
     pub site: String,
@@ -48,6 +51,7 @@ pub struct JobDetail {
     #[serde(flatten)]
     pub summary: JobSummary,
     pub description: Option<String>,
+    pub description_es: Option<String>,
     pub raw_json: Option<Value>,
 }
 
@@ -110,6 +114,7 @@ pub struct StatsResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FacetsResponse {
     pub countries: Vec<FacetItem>,
+    pub cities: Vec<FacetItem>,
     pub locations: Vec<FacetItem>,
     pub work_modes: Vec<FacetItem>,
     pub job_types: Vec<FacetItem>,
@@ -133,7 +138,9 @@ pub struct JobFilter {
     pub q: Option<String>,
     pub status: Option<String>,
     pub country: Option<String>,
+    pub city: Option<String>,
     pub location: Option<String>,
+    pub accessible_for: Option<String>,
     pub work_mode: Option<String>,
     pub remote: Option<String>,
     pub job_type: Option<String>,
@@ -198,6 +205,7 @@ pub struct ReviewCandidate {
     pub title: String,
     pub company: String,
     pub location: Option<String>,
+    pub city: Option<String>,
     pub country: Option<String>,
     pub is_remote: Option<bool>,
     pub work_mode: String,
@@ -210,6 +218,100 @@ pub struct ReviewCandidate {
     pub slop_score: i32,
     pub slop_reasons: Vec<String>,
     pub description_excerpt: String,
+}
+
+// --- Career Platform Models (Settings, Candidate Base, Profiles, Interviews, ATS CVs) ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppSettingsPublic {
+    pub has_api_key: bool,
+    pub api_key_preview: Option<String>,
+    pub env_override: bool,
+    pub gemini_model: String,
+    pub auto_translate: bool,
+    pub home_country: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateSettingsRequest {
+    pub gemini_api_key: Option<String>,
+    pub clear_api_key: Option<bool>,
+    pub gemini_model: Option<String>,
+    pub auto_translate: Option<bool>,
+    pub home_country: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CandidateRecord {
+    pub data: Value,
+    pub evaluation: Value,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProfileRecord {
+    pub id: i64,
+    pub name: String,
+    pub tagline: String,
+    pub summary: String,
+    pub target_roles: Vec<String>,
+    pub search_queries: Vec<String>,
+    pub preferred_country: String,
+    pub preferred_city: String,
+    pub preferred_work_mode: String,
+    pub core_skills: Vec<String>,
+    pub paradigms: Vec<String>,
+    pub is_primary: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpsertProfileRequest {
+    pub name: String,
+    pub tagline: Option<String>,
+    pub summary: Option<String>,
+    pub target_roles: Option<Vec<String>>,
+    pub search_queries: Option<Vec<String>>,
+    pub preferred_country: Option<String>,
+    pub preferred_city: Option<String>,
+    pub preferred_work_mode: Option<String>,
+    pub core_skills: Option<Vec<String>>,
+    pub paradigms: Option<Vec<String>>,
+    pub is_primary: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InterviewSessionRecord {
+    pub id: i64,
+    pub title: String,
+    pub stage: String,
+    pub progress_pct: i32,
+    pub messages: Vec<Value>,
+    pub quick_replies: Vec<String>,
+    pub ready_to_synthesize: bool,
+    pub synthesized: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeneratedCvRecord {
+    pub id: i64,
+    pub profile_id: Option<i64>,
+    pub profile_name: Option<String>,
+    pub job_id: Option<i64>,
+    pub job_title: Option<String>,
+    pub job_company: Option<String>,
+    pub title: String,
+    pub language: String,
+    pub ats_score: i32,
+    pub matched_keywords: Vec<String>,
+    pub missing_keywords: Vec<String>,
+    pub tailoring_notes: Vec<String>,
+    pub structured_cv: Value,
+    pub cv_markdown: String,
+    pub created_at: String,
 }
 
 pub fn is_valid_status(status: &str) -> bool {

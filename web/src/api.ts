@@ -1,11 +1,17 @@
 import type {
+  AppSettings,
   BlockRule,
+  CandidateData,
+  CandidateRecord,
   CountryInfo,
   FacetsResponse,
+  GeneratedCvRecord,
+  InterviewSession,
   JobDetail,
   JobQueryParams,
   JobStatus,
   PaginatedJobs,
+  ProfileRecord,
   ScrapeRequest,
   ScrapeTaskStatus,
   StatsResponse,
@@ -37,7 +43,11 @@ function buildFilterSearchParams(params: JobQueryParams): URLSearchParams {
   if (params.q && params.q.trim()) sp.set("q", params.q.trim());
   if (params.status) sp.set("status", params.status);
   if (params.country && params.country !== "all") sp.set("country", params.country);
+  if (params.city && params.city.trim()) sp.set("city", params.city.trim());
   if (params.location && params.location.trim()) sp.set("location", params.location.trim());
+  if (params.accessible_for && params.accessible_for !== "all") {
+    sp.set("accessible_for", params.accessible_for);
+  }
   if (params.work_mode && params.work_mode !== "all") sp.set("work_mode", params.work_mode);
   if (params.job_type && params.job_type !== "all") sp.set("job_type", params.job_type);
   if (params.company && params.company.trim()) sp.set("company", params.company.trim());
@@ -60,76 +70,172 @@ function buildFilterSearchParams(params: JobQueryParams): URLSearchParams {
   return sp;
 }
 
+// --- Jobs & Search ---
 export function fetchCountries(): Promise<{ countries: CountryInfo[] }> {
-  return request<{ countries: CountryInfo[] }>("/api/countries");
+  return request("/api/countries");
 }
-
 export function fetchStats(): Promise<StatsResponse> {
-  return request<StatsResponse>("/api/stats");
+  return request("/api/stats");
 }
-
 export function fetchFacets(params: JobQueryParams): Promise<FacetsResponse> {
-  const sp = buildFilterSearchParams(params);
-  return request<FacetsResponse>(`/api/facets?${sp.toString()}`);
+  return request(`/api/facets?${buildFilterSearchParams(params).toString()}`);
 }
-
 export function fetchJobs(params: JobQueryParams): Promise<PaginatedJobs> {
-  const sp = buildFilterSearchParams(params);
-  return request<PaginatedJobs>(`/api/jobs?${sp.toString()}`);
+  return request(`/api/jobs?${buildFilterSearchParams(params).toString()}`);
 }
-
 export function fetchJobDetail(id: number): Promise<JobDetail> {
-  return request<JobDetail>(`/api/jobs/${id}`);
+  return request(`/api/jobs/${id}`);
 }
-
+export function translateJob(id: number): Promise<JobDetail> {
+  return request(`/api/jobs/${id}/translate`, { method: "POST" });
+}
 export function patchJob(
   id: number,
   body: { status?: JobStatus; notes?: string }
 ): Promise<JobDetail> {
-  return request<JobDetail>(`/api/jobs/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(body),
-  });
+  return request(`/api/jobs/${id}`, { method: "PATCH", body: JSON.stringify(body) });
 }
-
 export function bulkUpdateStatus(
   ids: number[],
   status: JobStatus
 ): Promise<{ updated: number }> {
-  return request<{ updated: number }>("/api/jobs/bulk-status", {
+  return request("/api/jobs/bulk-status", {
     method: "POST",
     body: JSON.stringify({ ids, status }),
   });
 }
-
-export function fetchBlocklist(): Promise<{ rules: BlockRule[] }> {
-  return request<{ rules: BlockRule[] }>("/api/blocklist");
+export function startLiveScrape(body: ScrapeRequest): Promise<ScrapeTaskStatus> {
+  return request("/api/scrape/start", { method: "POST", body: JSON.stringify(body) });
+}
+export function pollScrapeStatus(taskId: string): Promise<ScrapeTaskStatus> {
+  return request(`/api/scrape/status/${encodeURIComponent(taskId)}`);
 }
 
+// --- Blocklist & Settings ---
+export function fetchBlocklist(): Promise<{ rules: BlockRule[] }> {
+  return request("/api/blocklist");
+}
 export function createBlockRule(body: {
   kind: "company" | "keyword" | "domain";
   pattern: string;
   reason?: string;
 }): Promise<{ rule: BlockRule; retroactively_quarantined: number }> {
-  return request("/api/blocklist", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+  return request("/api/blocklist", { method: "POST", body: JSON.stringify(body) });
 }
-
 export function deleteBlockRule(id: number): Promise<{ deleted: boolean }> {
-  return request(`/api/blocklist/${id}`, {
+  return request(`/api/blocklist/${id}`, { method: "DELETE" });
+}
+export function fetchSettings(): Promise<AppSettings> {
+  return request("/api/settings");
+}
+export function updateSettings(body: {
+  gemini_api_key?: string;
+  clear_api_key?: boolean;
+  gemini_model?: string;
+  auto_translate?: boolean;
+  home_country?: string;
+}): Promise<AppSettings> {
+  return request("/api/settings", { method: "PUT", body: JSON.stringify(body) });
+}
+export function expandSearchTerms(body: {
+  query: string;
+  country?: string;
+}): Promise<{
+  primary_local: string;
+  related_terms: string[];
+  international_en: string;
+}> {
+  return request("/api/search/expand", { method: "POST", body: JSON.stringify(body) });
+}
+export function deleteRun(id: number, deleteJobs = true): Promise<{ deleted: boolean }> {
+  return request(`/api/runs/${id}?delete_jobs=${deleteJobs ? "true" : "false"}`, {
     method: "DELETE",
   });
 }
+export function testGeminiConnection(): Promise<{
+  ok: boolean;
+  model: string;
+  latency_ms: number;
+}> {
+  return request("/api/settings/test-gemini", { method: "POST" });
+}
 
-export function startLiveScrape(body: ScrapeRequest): Promise<ScrapeTaskStatus> {
-  return request<ScrapeTaskStatus>("/api/scrape/start", {
+// --- Candidate Base & Profiles ---
+export function fetchCandidate(): Promise<CandidateRecord> {
+  return request("/api/candidate");
+}
+export function saveCandidate(data: CandidateData): Promise<CandidateRecord> {
+  return request("/api/candidate", { method: "PUT", body: JSON.stringify({ data }) });
+}
+export function importCvDocument(body: {
+  text?: string;
+  file_base64?: string;
+  mime_type?: string;
+  create_suggested_profiles?: boolean;
+}): Promise<{ candidate: CandidateRecord; created_profiles: ProfileRecord[] }> {
+  return request("/api/candidate/import-cv", {
     method: "POST",
     body: JSON.stringify(body),
   });
 }
+export function fetchProfiles(): Promise<{ profiles: ProfileRecord[] }> {
+  return request("/api/profiles");
+}
+export function createProfile(
+  body: Partial<ProfileRecord> & { name: string }
+): Promise<ProfileRecord> {
+  return request("/api/profiles", { method: "POST", body: JSON.stringify(body) });
+}
+export function updateProfile(
+  id: number,
+  body: Partial<ProfileRecord> & { name: string }
+): Promise<ProfileRecord> {
+  return request(`/api/profiles/${id}`, { method: "PUT", body: JSON.stringify(body) });
+}
+export function deleteProfile(id: number): Promise<{ deleted: boolean }> {
+  return request(`/api/profiles/${id}`, { method: "DELETE" });
+}
 
-export function pollScrapeStatus(taskId: string): Promise<ScrapeTaskStatus> {
-  return request<ScrapeTaskStatus>(`/api/scrape/status/${encodeURIComponent(taskId)}`);
+// --- Interviews ---
+export function fetchInterviews(): Promise<{ interviews: InterviewSession[] }> {
+  return request("/api/interviews");
+}
+export function startInterview(body: {
+  title?: string;
+  focus_area?: string;
+}): Promise<InterviewSession> {
+  return request("/api/interviews", { method: "POST", body: JSON.stringify(body) });
+}
+export function sendInterviewTurn(
+  id: number,
+  body: { text?: string; audio_base64?: string; audio_mime?: string }
+): Promise<InterviewSession> {
+  return request(`/api/interviews/${id}/turn`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+export function synthesizeInterview(id: number): Promise<{
+  candidate: CandidateRecord;
+  profiles: ProfileRecord[];
+}> {
+  return request(`/api/interviews/${id}/synthesize`, { method: "POST" });
+}
+export function deleteInterview(id: number): Promise<{ deleted: boolean }> {
+  return request(`/api/interviews/${id}`, { method: "DELETE" });
+}
+
+// --- Generated ATS CVs ---
+export function fetchCvs(): Promise<{ cvs: GeneratedCvRecord[] }> {
+  return request("/api/cvs");
+}
+export function generateAtsCv(body: {
+  profile_id?: number;
+  job_id?: number;
+  language?: "es" | "en";
+}): Promise<GeneratedCvRecord> {
+  return request("/api/cvs/generate", { method: "POST", body: JSON.stringify(body) });
+}
+export function deleteCv(id: number): Promise<{ deleted: boolean }> {
+  return request(`/api/cvs/${id}`, { method: "DELETE" });
 }
