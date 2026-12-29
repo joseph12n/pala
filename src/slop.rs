@@ -366,10 +366,19 @@ pub fn classify_work_mode(
     let remote_text_hit = title_f.contains("remote")
         || title_f.contains("remoto")
         || title_f.contains("teletrabajo")
+        || title_f.contains("desde casa")
+        || title_f.contains("home office")
         || loc_f.contains("remote")
         || loc_f.contains("remoto")
+        || loc_f.contains("desde casa")
+        || loc_f.contains("en casa")
+        || loc_f.contains("home office")
+        || loc_f.contains("teletrabajo")
+        || loc_f.contains("a distancia")
         || loc_f.contains("anywhere")
-        || loc_f.contains("work from home");
+        || loc_f.contains("work from home")
+        || desc_f.contains("100% remoto")
+        || desc_f.contains("trabajo desde casa");
 
     if hybrid_hit {
         return (Some(false), "hibrido".to_string());
@@ -880,8 +889,20 @@ fn format_salary(
     }
     let curr = currency.unwrap_or("USD");
     let fmt_num = |n: f64| -> String {
-        if n >= 1000.0 && (n % 1000.0).abs() < 1.0 {
-            format!("{}k", (n / 1000.0).round() as i64)
+        if n >= 1_000_000.0 {
+            let m = n / 1_000_000.0;
+            if (m - m.round()).abs() < 0.05 {
+                format!("{}M", m.round() as i64)
+            } else {
+                format!("{:.1}M", m)
+            }
+        } else if n >= 10_000.0 {
+            let k = n / 1_000.0;
+            if (k - k.round()).abs() < 0.05 {
+                format!("{}k", k.round() as i64)
+            } else {
+                format!("{:.1}k", k)
+            }
         } else {
             format!("{:.0}", n)
         }

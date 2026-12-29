@@ -9,8 +9,77 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { JobDetail, JobStatus } from "../types";
+
+function renderInlineBold(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={i}>{part.slice(2, -2)}</strong>;
+    }
+    return part;
+  });
+}
+
+function MarkdownDescription({ text }: { text: string }) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const blocks: ReactNode[] = [];
+  let listItems: string[] = [];
+
+  const flushList = (key: string) => {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul key={key} style={{ margin: "6px 0 10px", paddingLeft: 18 }}>
+        {listItems.map((item, idx) => (
+          <li key={idx} style={{ marginBottom: 4 }}>
+            {renderInlineBold(item)}
+          </li>
+        ))}
+      </ul>
+    );
+    listItems = [];
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList(`ul-${idx}`);
+      return;
+    }
+    const bulletMatch = line.match(/^[-*•]\s+(.*)$/);
+    if (bulletMatch) {
+      listItems.push(bulletMatch[1]);
+      return;
+    }
+    flushList(`ul-pre-${idx}`);
+    const headingMatch = line.match(/^#{1,4}\s+(.*)$/);
+    if (headingMatch) {
+      blocks.push(
+        <h4
+          key={`h-${idx}`}
+          style={{
+            margin: "12px 0 4px",
+            fontSize: 13.5,
+            fontWeight: 700,
+            color: "var(--ink)",
+          }}
+        >
+          {renderInlineBold(headingMatch[1].replace(/^[*_]+|[*_]+$/g, ""))}
+        </h4>
+      );
+      return;
+    }
+    blocks.push(
+      <p key={`p-${idx}`} style={{ margin: "0 0 8px" }}>
+        {renderInlineBold(line)}
+      </p>
+    );
+  });
+  flushList("ul-end");
+
+  return <div>{blocks}</div>;
+}
 
 interface JobDrawerProps {
   job: JobDetail | null;
@@ -204,7 +273,11 @@ export function JobDrawer({
               <div className="drawer-section">
                 <span className="section-label">Descripción completa</span>
                 <div className="description-box">
-                  {job.description?.trim() || "No se scrapeó descripción para esta oferta."}
+                  {job.description?.trim() ? (
+                    <MarkdownDescription text={job.description.trim()} />
+                  ) : (
+                    "No se scrapeó descripción para esta oferta."
+                  )}
                 </div>
               </div>
 
