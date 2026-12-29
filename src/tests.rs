@@ -344,3 +344,22 @@ fn test_canonical_cities_language_and_career_tables() {
 
     cleanup(&path);
 }
+
+#[test]
+fn test_cors_local_origin_validation() {
+    use crate::web::is_allowed_local_origin;
+
+    assert!(is_allowed_local_origin("http://localhost"));
+    assert!(is_allowed_local_origin("http://localhost:5173"));
+    assert!(is_allowed_local_origin("http://127.0.0.1"));
+    assert!(is_allowed_local_origin("http://127.0.0.1:8765"));
+    assert!(is_allowed_local_origin("http://[::1]:8765"));
+
+    assert!(!is_allowed_local_origin("http://localhost.evil.com"));
+    assert!(!is_allowed_local_origin("http://127.0.0.1.evil.com"));
+    assert!(!is_allowed_local_origin("https://localhost:8765"));
+    assert!(!is_allowed_local_origin("http://user@localhost:8765"));
+    assert!(!is_allowed_local_origin("http://127.0.0.1:8765/api"));
+    assert!(!is_allowed_local_origin("https://evil.example"));
+    assert!(!is_allowed_local_origin("not-a-url"));
+}

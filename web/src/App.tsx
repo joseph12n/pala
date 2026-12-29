@@ -159,8 +159,9 @@ export function App() {
   );
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem("pala-theme", theme);
+    const safeTheme = theme === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = safeTheme;
+    localStorage.setItem("pala-theme", safeTheme);
   }, [theme]);
 
   const refreshProfiles = useCallback(async () => {
