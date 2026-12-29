@@ -139,10 +139,24 @@ export function JobDrawer({
                     </div>
                   </div>
                   <div className="meta-cell">
+                    <div className="meta-cell-k">País / Ubicación</div>
+                    <div className="meta-cell-v">
+                      {job.country ?? "N/D"}
+                      {job.location ? ` · ${job.location}` : ""}
+                    </div>
+                  </div>
+                  <div className="meta-cell">
                     <div className="meta-cell-k">Modalidad / Tipo</div>
                     <div className="meta-cell-v">
-                      {job.is_remote ? "Remoto" : "Presencial / Híbrido / N/D"}
+                      {job.work_mode === "remoto"
+                        ? "Remoto"
+                        : job.work_mode === "hibrido"
+                          ? "Híbrido"
+                          : job.work_mode === "presencial"
+                            ? "Presencial"
+                            : "Sin especificar"}
                       {job.job_type ? ` · ${job.job_type}` : ""}
+                      {job.job_level ? ` · ${job.job_level}` : ""}
                     </div>
                   </div>
                   <div className="meta-cell">

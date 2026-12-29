@@ -1,8 +1,11 @@
+mod countries;
 mod db;
 mod jobspy_client;
 mod mcp;
 mod models;
 mod slop;
+#[cfg(test)]
+mod tests;
 mod web;
 
 use anyhow::Result;

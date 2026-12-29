@@ -7,7 +7,30 @@ export type JobStatus =
 
 export type StatusFilter = JobStatus | "all";
 export type SortOption = "quality" | "recent" | "salary" | "slop";
-export type RemoteFilter = "all" | "remote" | "onsite";
+export type WorkMode = "remoto" | "hibrido" | "presencial" | "no_especificado";
+export type WorkModeFilter = WorkMode | "all";
+
+export interface CountryInfo {
+  slug: string;
+  label: string;
+  region: string;
+}
+
+export interface FacetItem {
+  value: string;
+  count: number;
+}
+
+export interface FacetsResponse {
+  countries: FacetItem[];
+  locations: FacetItem[];
+  work_modes: FacetItem[];
+  job_types: FacetItem[];
+  portals: FacetItem[];
+  companies: FacetItem[];
+  ats_list: FacetItem[];
+  currencies: FacetItem[];
+}
 
 export interface JobSummary {
   id: number;
@@ -17,10 +40,14 @@ export interface JobSummary {
   title: string;
   company: string;
   company_url: string | null;
+  company_industry: string | null;
+  company_rating: number | null;
   location: string | null;
   country: string | null;
   is_remote: boolean | null;
+  work_mode: WorkMode;
   job_type: string | null;
+  job_level: string | null;
   site: string;
   portals: string[];
   job_url: string | null;
@@ -107,11 +134,20 @@ export interface PaginatedJobs {
 export interface JobQueryParams {
   q?: string;
   status?: StatusFilter;
+  country?: string;
+  location?: string;
+  work_mode?: WorkModeFilter;
+  job_type?: string;
+  company?: string;
   site?: string;
+  direct_ats?: string;
+  currency?: string;
   run_id?: number | null;
-  remote?: RemoteFilter;
   direct_only?: boolean;
   has_salary?: boolean;
+  min_salary?: number | null;
+  max_age_days?: number | null;
+  min_quality?: number | null;
   sort?: SortOption;
   page?: number;
   page_size?: number;
@@ -119,8 +155,10 @@ export interface JobQueryParams {
 
 export interface ScrapeRequest {
   search_term: string;
+  country?: string;
   location?: string;
-  country_indeed?: string;
+  work_mode?: WorkModeFilter;
+  job_type?: string;
   site_name: string[];
   is_remote?: boolean;
   hours_old?: number;
@@ -136,7 +174,23 @@ export interface ScrapeResponse {
   inserted: number;
   updated: number;
   quarantined: number;
+  resolved_country?: string | null;
+  resolved_location?: string | null;
   search_id?: string | null;
   warnings?: Record<string, string[]> | null;
   errors?: Record<string, string> | null;
+}
+
+export interface ScrapeTaskStatus {
+  task_id: string;
+  phase: "starting" | "connecting" | "scraping" | "normalizing" | "saving" | "done" | "error";
+  message: string;
+  query: string;
+  country: string | null;
+  location: string | null;
+  portals: string[];
+  started_at_ms: number;
+  elapsed_ms: number;
+  result: ScrapeResponse | null;
+  error: string | null;
 }
