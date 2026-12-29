@@ -1,4 +1,5 @@
 mod db;
+mod jobspy_client;
 mod mcp;
 mod models;
 mod slop;

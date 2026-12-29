@@ -116,3 +116,27 @@ export interface JobQueryParams {
   page?: number;
   page_size?: number;
 }
+
+export interface ScrapeRequest {
+  search_term: string;
+  location?: string;
+  country_indeed?: string;
+  site_name: string[];
+  is_remote?: boolean;
+  hours_old?: number;
+  results_wanted?: number;
+  fetch_description?: boolean;
+  label?: string;
+}
+
+export interface ScrapeResponse {
+  run_id: number;
+  label: string;
+  total_raw: number;
+  inserted: number;
+  updated: number;
+  quarantined: number;
+  search_id?: string | null;
+  warnings?: Record<string, string[]> | null;
+  errors?: Record<string, string> | null;
+}

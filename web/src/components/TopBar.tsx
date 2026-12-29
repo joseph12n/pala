@@ -1,22 +1,26 @@
-import { Moon, RefreshCw, ShieldBan, Sun } from "lucide-react";
+import { Moon, Radar, RefreshCw, ShieldBan, Sun } from "lucide-react";
 import type { StatsResponse } from "../types";
 
 interface TopBarProps {
   stats: StatsResponse | null;
   loading: boolean;
+  scrapeOpen: boolean;
   theme: "light" | "dark";
   onToggleTheme: () => void;
   onRefresh: () => void;
   onOpenBlocklist: () => void;
+  onToggleScrape: () => void;
 }
 
 export function TopBar({
   stats,
   loading,
+  scrapeOpen,
   theme,
   onToggleTheme,
   onRefresh,
   onOpenBlocklist,
+  onToggleScrape,
 }: TopBarProps) {
   const counts = stats?.counts;
   return (
@@ -45,6 +49,16 @@ export function TopBar({
         </div>
 
         <div className="topbar-actions">
+          <button
+            type="button"
+            className={`btn ${scrapeOpen ? "" : "btn-primary"}`}
+            onClick={onToggleScrape}
+            title="Lanzar una búsqueda en vivo en portales usando JobSpy MCP"
+          >
+            <Radar size={14} />
+            <span>Buscar en portales</span>
+          </button>
+
           <button
             type="button"
             className="btn"
