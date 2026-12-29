@@ -1,124 +1,245 @@
 <div align="center">
 
-<img src="docs/assets/pala-banner.jpg" alt="pala — Agarrar la pala sin comerte ofertas slop" width="520" style="border-radius: 12px;" />
+<img src="docs/assets/pala-banner.jpg" alt="pala — hora de agarrar la pala sin comerte ofertas slop" width="680" />
 
-# `pala`
+# pala
 
-### *¿Te da miedo agarrar la pala? Al menos que sea por una oferta real, directa y sin slop.*
+**Plataforma local-first en Rust + React + MCP para buscar empleo real en 62 países, mandar el *slop* a cuarentena, descubrir tus perfiles por voz/texto y generar CVs ATS sin salir de tu equipo.**
 
-**Plataforma local en Rust + TypeScript + MCP para buscar empleo en cualquier país y carrera, filtrar ofertas basura con cuarentena reversible, descubrir tus perfiles por voz/texto con Gemini Studio y generar hojas de vida ATS sin pisar Canva.**
+[![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![React + TypeScript](https://img.shields.io/badge/React%20%2B%20TypeScript-Vite-3178C6?logo=typescript&logoColor=white)](https://vitejs.dev/)
+[![SQLite WAL](https://img.shields.io/badge/SQLite-WAL%20Local-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20JobSpy-6E56CF)](https://modelcontextprotocol.io/)
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=joseph12n_pala&metric=alert_status)](https://sonarcloud.io/dashboard?id=joseph12n_pala)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f.svg)](LICENSE)
 
-[![Rust](https://img.shields.io/badge/Rust-1.80%2B-1C1917?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Vite-2E5E4E?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![SQLite](https://img.shields.io/badge/SQLite-WAL%20Local-57534E?style=flat-square&logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![MCP](https://img.shields.io/badge/MCP-Dual%20stdio%20Server-8A5616?style=flat-square)](https://modelcontextprotocol.io/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-1C1917?style=flat-square)](LICENSE)
-
-[Inicio rápido](#-inicio-rápido-en-3-pasos) · [Arquitectura](#-arquitectura) · [Funciones clave](#-qué-resuelve-pala) · [Conectar MCP](#-integración-mcp-con-tu-agente) · [Seguridad](#-privacidad-y-seguridad)
+[🚀 Levantar la app](#-cómo-levantar-pala) ·
+[🔑 Configurar API Keys](#-cómo-configurar-tu-gemini_api_key) ·
+[📸 Recorrido visual](#-recorrido-visual-y-uso-paso-a-paso) ·
+[🤖 Conectar MCP](#-conectar-pala-con-tu-agente-ia-mcp) ·
+[🧱 Arquitectura](#-arquitectura) ·
+[⌨️ Atajos](#️-atajos-de-teclado)
 
 </div>
 
 ---
 
-## ¿Por qué existe `pala`?
+## ¿Qué es `pala` y qué resuelve?
 
-Buscar trabajo hoy es pelear contra portales llenos de **ofertas fantasma**, consultoras masivas, *bancos de CVs disfrazados de vacantes* (`talent pool`, `talent community`), **falsos remotos** que exigen residencia en otro país, y perder horas rearmando el mismo currículum en Canva para cada postulación.
+Buscar trabajo en 2026 suele ser abrir 40 pestañas repetidas, perder tiempo con vacantes fantasma (*slop*), toparte con ofertas de otro país donde exigen presencialidad y rehacer tu hoja de vida a mano para cada rol.
 
-**`pala`** corre **100% en tu máquina** en un solo binario nativo de **Rust** (con su interfaz web en TypeScript embebida adentro):
+**`pala`** empaqueta todo en un **único binario nativo en Rust** con interfaz web embebida y base **SQLite local**:
 
-* **Agnóstico a carreras y países:** funciona igual para software, diseño, producción multimedia, arquitectura, música, ingeniería industrial/mecánica, marketing, finanzas u oficios — en **62 países** con catálogo de ciudades y modo **Tu país + Remoto internacional**.
-* **Cero ofertas presenciales imposibles:** configura tu país de residencia (detectado automáticamente por zona horaria y cambiable en 1 clic a Colombia, Perú, España, Australia, EE. UU. o cualquiera) y **`Accesibles desde <Tu país>`** oculta automáticamente presenciales en el extranjero mientras conserva tus vacantes locales + remotas reales globales.
-* **Enlaces directos reales:** prioriza `job_url_direct` y detecta automáticamente ATS reales (`Greenhouse`, `Lever`, `Ashby`, `Workday`, `Workable`, `BambooHR`, `Jobvite`, `ADP`, `JazzHR`, `Avature`, etc.).
-* **Anti-slop con cuarentena reversible:** nunca pierdes un falso positivo; lo sospechoso va a **Cuarentena**, tus descartes y bloqueos de empresas se guardan para siempre y ningún scrape futuro sobrescribe tus decisiones manuales.
-
----
-
-## Qué resuelve `pala`
-
-| Módulo | Qué puedes hacer |
+| Qué funciona **100 % sin API Key** | Qué desbloqueas al añadir tu **`GEMINI_API_KEY`** |
 | :--- | :--- |
-| **Explorar** | Buscador globalizado (filtra SQLite al escribir + consulta portales en vivo con `Enter`), selectores buscables de **62 países** y **ciudades canónicas**, modalidad en 4 estados (`Remoto`, `Híbrido`, `Presencial`, `N/D`), expansión semántica **`Relacionados`**, traducción automática al español en caché y triage con teclado. |
-| **Entrevista IA** | Conversación corta de **5–10 min por texto o nota de voz real** (Gemini escucha tu micrófono). Cero pruebas de código *leetcode*: evalúa **criterio, arquitectura, paradigmas y portafolio** para sintetizar **múltiples perfiles profesionales** accionables. |
-| **Perfiles y CV ATS** | Sube tu CV actual (**PDF**, Markdown o texto) para estructurarlo automáticamente, gestiona varios perfiles con 1 clic para lanzar búsquedas y genera **Hojas de Vida ATS** (una columna, estándar Harvard/Tech) por perfil o **adaptadas a una oferta específica**, listas para exportar a **PDF vectorial imprimible** o Markdown. |
-| **Dual MCP (`stdio`)** | Conecta `jobspy` + `pala mcp` a tu agente (Antigravity, Claude Code, Cursor, etc.) para búsquedas intensivas sin saturar el contexto por *spillover* y compartiendo tus perfiles y blocklist. |
+| Búsqueda multi-portal en vivo en **62 países** (`LinkedIn`, `Indeed`, `Glassdoor`, `Google Jobs`) | **Traducción automática al español** de vacantes en inglés (guardada en caché SQLite) |
+| Elegibilidad real desde tu país base (`Accesibles desde tu país` + `Remoto internacional`) | **Entrevistas cortas (5–10 min)** por **texto o voz** enfocadas en criterio y paradigmas |
+| Motor **anti-slop determinista**, cuarentena reversible y *blocklist* persistente | **Síntesis multi-perfil** y lectura/importación automática de tu CV actual (PDF o texto) |
+| Triage rápido (`Guardar`, `Aplicada`, `Descartar`, notas) y **servidor MCP (`pala mcp`)** | **Generador de CV ATS** de columna única adaptado a cada vacante, listo para exportar a PDF |
 
 ---
 
-## Arquitectura
+## 🚀 Cómo levantar `pala`
+
+### 1. Requisitos previos
+
+* **[Rust (`cargo`)](https://rustup.rs/)** — compila el binario nativo con la UI embebida.
+* **[Node.js 20+ (`npm`)](https://nodejs.org/)** — compila la interfaz web React/Vite.
+* **[`uv` / `uvx`](https://docs.astral.sh/uv/)** — ejecuta `uvx mcp-jobspy@latest` bajo demanda para consultar portales reales en vivo.
+
+### 2. Clonar, compilar y arrancar
 
 <details open>
-<summary><strong>Ver diagrama del flujo completo (click para plegar/desplegar)</strong></summary>
+<summary><strong>🪟 Windows (PowerShell)</strong></summary>
 
-```mermaid
-flowchart LR
-    U[Navegador · UI Editorial TS] <-->|HTTP local 127.0.0.1| W[pala serve · Rust Axum]
-    A[Agente IA · Antigravity / Claude] <-->|MCP stdio| M[pala mcp · Rust]
-    A <-->|MCP stdio| J[mcp-jobspy · uvx]
-    W <-->|MCP stdio cliente| J
-    W <-->|HTTPS opcional| G[Gemini Studio API]
-    W <--> DB[(SQLite WAL local)]
-    M <--> DB
-```
-
-</details>
-
----
-
-## Inicio rápido en 3 pasos
-
-<details open>
-<summary><strong>Prerrequisitos</strong></summary>
-
-* **Rust** (`cargo` + `rustc`; en Windows funciona con `stable-x86_64-pc-windows-gnu` + MinGW-w64 o MSVC).
-* **Node.js 20+** y `npm` (solo para compilar el bundle TypeScript que queda embebido dentro del binario).
-* **`uv` / `uvx`** ([astral.sh/uv](https://docs.astral.sh/uv/)) para ejecutar `mcp-jobspy@latest` de forma aislada sin tocar tu Python del sistema.
-* *(Opcional)* Una clave gratuita de **Google AI Studio** (`aistudio.google.com/apikey`) para traducción automática, entrevista por voz/texto, lectura de PDF y generación de CV ATS.
-
-</details>
-
-```bash
-# 1. Clona el repositorio
+```powershell
+# 1. Clonar el repositorio
 git clone https://github.com/joseph12n/pala.git
 cd pala
 
-# 2. Compila el frontend TypeScript (queda embebido en el binario Rust)
-cd web && npm install && npm run build && cd ..
+# 2. Instalar dependencias y compilar la interfaz web
+cd web
+npm ci
+npm run build
+cd ..
 
-# 3. Compila el binario nativo único y levanta la plataforma
+# 3. Compilar el binario nativo en Rust (incluye web/dist embebido)
 cargo build --release
+
+# 4. Levantar la aplicación web local
+.\target\release\pala.exe serve
+```
+
+Abre **[http://127.0.0.1:8765](http://127.0.0.1:8765)** en tu navegador.
+
+</details>
+
+<details>
+<summary><strong>🐧 Linux / 🍎 macOS (Bash / Zsh)</strong></summary>
+
+```bash
+# 1. Clonar el repositorio
+git clone https://github.com/joseph12n/pala.git
+cd pala
+
+# 2. Instalar dependencias y compilar la interfaz web
+cd web && npm ci && npm run build && cd ..
+
+# 3. Compilar el binario nativo en Rust
+cargo build --release
+
+# 4. Levantar la aplicación web local
 ./target/release/pala serve
 ```
 
-> En Windows PowerShell ejecuta `.\target\release\pala.exe serve` y abre **`http://127.0.0.1:8765`**.
+Abre **[http://127.0.0.1:8765](http://127.0.0.1:8765)** en tu navegador.
 
----
-
-## Atajos de teclado en la UI
+</details>
 
 <details>
-<summary><strong>Ver atajos de triage rápido y paleta universal</strong></summary>
+<summary><strong>⚙️ Opciones útiles de arranque (puerto personalizado, base de datos propia, modo dev)</strong></summary>
 
-| Atajo | Acción |
-| :---: | :--- |
-| `Ctrl + K` / `⌘ + K` | Abrir paleta universal de comandos (`cmdk`) para saltar a vistas, países, ciudades o perfiles |
-| `/` | Enfocar el buscador principal |
-| `j` / `k` | Mover selección abajo / arriba en la lista |
-| `Enter` | Abrir panel de detalle lateral de la oferta enfocada |
-| `s` | Guardar oferta en favoritos |
-| `x` | Descartar oferta como *slop* |
-| `o` | Abrir enlace directo real en pestaña nueva |
-| `Esc` | Cerrar panel lateral o paleta de comandos |
+```bash
+# Cambiar puerto (por defecto 8765)
+pala serve --port 9000
+
+# Usar una base de datos SQLite en una ruta específica (útil para pruebas o backups)
+pala serve --db ./mi-prueba.db --port 9000
+
+# Ver estadísticas rápidas desde terminal sin abrir el navegador
+pala stats
+
+# Ingestar un archivo JSON/JSONL/CSV descargado manualmente
+pala ingest ./ofertas.json --label "Diseño Medellín" --query "product designer" --location "Medellín"
+```
+
+> **Modo desarrollo de frontend:** si estás editando archivos en `web/src`, corre `pala serve` en una terminal (puerto `8765`) y `cd web && npm run dev` en otra (Vite redirige automáticamente `/api` al backend local).
 
 </details>
 
 ---
 
-## Integración MCP con tu agente
+## 🔑 Cómo configurar tu `GEMINI_API_KEY`
+
+La clave de **Google AI Studio** es **opcional** (puedes buscar, filtrar y usar el motor anti-slop sin ella), pero necesaria para traducción automática, entrevistas IA, lectura de PDF y generación de CV ATS.
+
+1. Crea una clave gratuita o de pago en **[aistudio.google.com/apikey](https://aistudio.google.com/apikey)**.
+2. Cárgala usando cualquiera de estas dos opciones:
+
+### Opción A — Desde la interfaz web *(recomendada)*
+
+1. Abre `http://127.0.0.1:8765` y entra a **Ajustes e IA** en la barra lateral izquierda.
+2. Pega tu clave en el campo **`GEMINI_API_KEY`**, elige tu modelo (por defecto `gemini-3.5-flash-lite`) y selecciona tu **país base de residencia** (p. ej. `Colombia · Latinoamérica`, `España`, `México`, `Perú`, `Australia`...).
+3. Haz clic en **Guardar configuración** y luego en **Probar conexión** para verificar latencia y respuesta real.
+
+<p align="center">
+  <img src="docs/assets/screenshots/05-ajustes-keys.png" alt="Pantalla de Ajustes e IA: configuración de GEMINI_API_KEY, país base y blocklist anti-slop" width="96%" />
+</p>
+
+> La clave se guarda **únicamente** en la tabla `app_settings` de tu SQLite local. La API HTTP nunca devuelve la clave completa al navegador (solo un indicador enmascarado).
+
+### Opción B — Por variable de entorno *(prioridad sobre SQLite)*
 
 <details>
-<summary><strong>Configuración de <code>mcp_config.json</code> y herramientas expuestas por <code>pala mcp</code></strong></summary>
+<summary><strong>Ver comandos para PowerShell y Bash/Zsh</strong></summary>
 
-Añade ambos servidores en tu archivo de configuración MCP (ajusta la ruta al binario compilado en tu máquina):
+**Windows PowerShell:**
+```powershell
+$env:GEMINI_API_KEY = "tu_clave_de_google_ai_studio"
+.\target\release\pala.exe serve
+```
+
+**Linux / macOS:**
+```bash
+export GEMINI_API_KEY="tu_clave_de_google_ai_studio"
+./target/release/pala serve
+```
+
+> Si `GEMINI_API_KEY` está definida en el entorno, `pala` la toma automáticamente con prioridad sin necesidad de guardarla en SQLite.
+
+</details>
+
+---
+
+## 📸 Recorrido visual y uso paso a paso
+
+> *Todas las capturas siguientes fueron generadas con un entorno de demostración aislado y datos ficticios.*
+
+<details open>
+<summary><strong>1. Explorar ofertas — Búsqueda global sin hardcodeo, filtros correlacionados y elegibilidad real</strong></summary>
+
+<br />
+
+<p align="center">
+  <img src="docs/assets/screenshots/01-explorar.png" alt="Vista Explorar ofertas en pala con filtros por país, ciudad, modalidad y enlaces directos" width="96%" />
+</p>
+
+**Cómo sacarle provecho:**
+1. Escribe cualquier rol, disciplina o empresa (*diseño*, *cloud*, *ingeniería industrial*, *audiovisual*, *Rust*, etc.) y presiona **`Enter`** o **Buscar en portales** para disparar una búsqueda en vivo con barra de progreso animada.
+2. Activa **`Accesibles desde [Tu país]`** para ver únicamente vacantes locales de tu país + ofertas remotas internacionales que realmente aceptan candidatos fuera del país de origen (eliminando ofertas presenciales extranjeras).
+3. Combina **País**, **Ciudad**, **Modalidad** (`Remoto` / `Híbrido` / `Presencial`) y **Filtros y portales** (ATS directo, salario declarado, calidad mínima).
+4. Revisa la pestaña **Cuarentena** si quieres auditar o rescatar alguna vacante marcada automáticamente por el motor anti-slop.
+
+</details>
+
+<details open>
+<summary><strong>2. Detalle de oferta — Traducción automática cacheada, enlace directo y triage en un clic</strong></summary>
+
+<br />
+
+<p align="center">
+  <img src="docs/assets/screenshots/02-detalle-traduccion.png" alt="Panel lateral de detalle con traducción al español, enlace directo a Greenhouse y acciones de triage" width="96%" />
+</p>
+
+**Qué puedes hacer aquí:**
+* **Ir directo a la fuente:** el botón principal abre el ATS directo (`Greenhouse`, `Lever`, `Ashby`, `Workday`, etc.) cuando existe, evitando intermediarios.
+* **Alternar idioma (`Español (IA)` / `Original`):** si la oferta viene en inglés y tienes tu clave configurada, `pala` la traduce al abrirla y guarda la traducción en SQLite para futuras consultas sin volver a gastar tokens.
+* **Adaptar CV ATS en un clic:** pulsa **`Adaptar CV ATS a esta oferta`** para generar una hoja de vida ajustada exactamente a las palabras clave de esa vacante.
+* **Triage y notas:** guarda, marca como aplicada, descarta como *slop* o bloquea la empresa completa de forma retroactiva desde la barra inferior.
+
+</details>
+
+<details open>
+<summary><strong>3. Entrevista IA (texto y voz) — Descubrimiento de perfiles por criterio y paradigmas</strong></summary>
+
+<br />
+
+<p align="center">
+  <img src="docs/assets/screenshots/03-entrevista-ia.png" alt="Entrevista IA corta por texto y voz en pala evaluando criterio arquitectónico" width="96%" />
+</p>
+
+**Cómo funciona:**
+1. Crea una entrevista nueva desde **Entrevista IA** (dura entre **5 y 10 minutos**).
+2. Responde por **texto** o pulsa el **micrófono** para hablar naturalmente (transcripción integrada vía Web Speech API / audio).
+3. En lugar de acertijos de código artificiales, la entrevista evalúa **paradigmas, criterio práctico, herramientas y decisiones reales** de tu disciplina (software, diseño, ingeniería, producción, operaciones, etc.).
+4. Al llegar a síntesis, pulsa **`Sintetizar perfiles`** para generar uno o varios perfiles accionables que aparecen inmediatamente en la barra lateral (`PERFILES ACTIVOS`) para dirigir tus búsquedas.
+
+</details>
+
+<details open>
+<summary><strong>4. Perfiles y Estudio de CV ATS — Múltiples perfiles y exportación limpia a PDF</strong></summary>
+
+<br />
+
+<p align="center">
+  <img src="docs/assets/screenshots/04-perfiles-cv-ats.png" alt="Estudio de Perfiles y Generador de CV ATS con puntaje, palabras clave y vista previa de columna única" width="96%" />
+</p>
+
+**Flujo completo sin pasar por Canva:**
+1. En **Base maestra y evaluación**, importa tu hoja de vida actual (**PDF o texto**) o complétala desde tus entrevistas IA.
+2. En **Mis perfiles**, administra varios enfoques profesionales (p. ej. un perfil principal y uno secundario con distintas búsquedas sugeridas).
+3. En **Generador CV ATS**, elige el perfil objetivo, el idioma (`Español` o `English`) y genera un CV de **columna única optimizado para filtros ATS** con puntaje (`ATS Score`), palabras clave cubiertas, brechas detectadas, copia en Markdown y botón **`Exportar PDF (ATS)`**.
+
+</details>
+
+---
+
+## 🤖 Conectar `pala` con tu agente IA (MCP)
+
+Además de la interfaz web, puedes conectar `pala mcp` junto con `mcp-jobspy` en cualquier cliente compatible con **Model Context Protocol** (Antigravity, Claude Desktop, Cursor, etc.):
+
+<details>
+<summary><strong>Ver bloque JSON para <code>mcp_config.json</code> y herramientas expuestas</strong></summary>
 
 ```json
 {
@@ -135,10 +256,10 @@ Añade ambos servidores en tu archivo de configuración MCP (ajusta la ruta al b
 }
 ```
 
-Herramientas disponibles en `pala mcp`:
+> En Windows, apunta `"command"` a `C:\\ruta\\a\\pala\\target\\release\\pala.exe` (y si tu cliente MCP no hereda `PATH`, usa la ruta completa de `uvx.exe`).
 
-* `ingest_jobspy_file` — Ingesta archivos JSON/JSONL/CSV (incluidos archivos de *spillover*), deduplica, aplica blocklist y motor anti-slop.
-* `ingest_jobs_json` — Ingesta lotes pequeños recibidos inline.
+**Herramientas disponibles en `pala mcp`:**
+* `ingest_jobspy_file` / `ingest_jobs_json` — Ingesta lotes (incluidos archivos de *spillover*), deduplica y aplica blocklist + anti-slop.
 * `get_jobs_for_review` / `annotate_jobs` — Revisión semántica IA en lotes compactos respetando `manual_override`.
 * `query_jobs` / `get_stats` — Consultas correlacionadas por país, ciudad, modalidad, ATS, salario y estado.
 * `manage_blocklist` — Reglas persistentes por `company`, `keyword` o `domain` con cuarentena retroactiva.
@@ -148,31 +269,43 @@ Herramientas disponibles en `pala mcp`:
 
 ---
 
-## Comandos CLI
+## 🧱 Arquitectura
 
-<details>
-<summary><strong>Ver subcomandos disponibles del binario <code>pala</code></strong></summary>
-
-```bash
-pala serve [--host 127.0.0.1] [--port 8765] [--db <ruta>]
-pala mcp [--db <ruta>]
-pala ingest <archivo.json|jsonl|csv> --label "Mi búsqueda" [--query "..."] [--location "..."]
-pala stats [--db <ruta>]
+```mermaid
+flowchart LR
+    U[Navegador Local<br/>React + TypeScript + Vite] <-->|HTTP /api localhost| W[pala serve<br/>Axum + UI embebida]
+    A[Agente IA / IDE<br/>Antigravity, Claude, Cursor] <-->|MCP stdio JSON-RPC| M[pala mcp]
+    W --> DB[(SQLite WAL Local<br/>pala.db fuera de Git)]
+    M --> DB
+    W -->|Scraping bajo demanda| JS[uvx mcp-jobspy<br/>LinkedIn · Indeed · Glassdoor · Google]
+    W -->|Opcional con tu API key| G[Google AI Studio<br/>Gemini API]
 ```
-
-</details>
 
 ---
 
-## Privacidad y seguridad
+## ⌨️ Atajos de teclado
 
-* **100% local-first:** por defecto, tu base de datos SQLite (`pala.db`), tus notas, entrevistas, perfiles y hojas de vida se guardan fuera del repositorio en el directorio de datos de aplicaciones resuelto por `directories::ProjectDirs::from("dev", "joseph12n", "pala")` (con respaldo en `data/pala.db` si el sistema no define un directorio de datos, o en la ruta personalizada que indiques con `--db`). Tu `GEMINI_API_KEY` puede suministrarse por variable de entorno (`GEMINI_API_KEY`) o guardarse en tu SQLite local.
+| Atajo | Acción |
+| :---: | :--- |
+| `Ctrl + K` / `Cmd + K` | Abrir la paleta de comandos rápida (navegar vistas, país, ciudad, perfil o tema) |
+| `/` | Enfocar la barra de búsqueda |
+| `j` / `k` | Mover la selección entre ofertas |
+| `Enter` / `o` | Abrir el detalle de la oferta enfocada |
+| `s` | Guardar oferta |
+| `x` | Enviar a cuarentena / descartar como *slop* |
+| `Esc` | Cerrar panel lateral o paleta de comandos |
+
+---
+
+## 🔒 Privacidad y seguridad
+
+* **100 % local-first:** por defecto, tu base de datos SQLite (`pala.db`), tus notas, entrevistas, perfiles y hojas de vida se guardan fuera del repositorio en el directorio de datos de aplicaciones resuelto por `directories::ProjectDirs::from("dev", "joseph12n", "pala")` (con respaldo en `data/pala.db` si el sistema no define un directorio de datos, o en la ruta personalizada que indiques con `--db`). Tu `GEMINI_API_KEY` puede suministrarse por variable de entorno (`GEMINI_API_KEY`) o guardarse en tu SQLite local.
 * **Loopback + CORS estricto:** `pala serve` escucha únicamente en `127.0.0.1` por defecto y valida los orígenes CORS mediante parseo estricto de URL (`http`, host exacto `localhost`, `127.0.0.1` o `[::1]`, sin subdominios externos ni credenciales).
 * **Cero telemetría:** no se envían datos a ningún servidor propio; solo se contactan los portales consultados por `mcp-jobspy` y la API oficial de Gemini Studio cuando configuras tu propia clave. Consulta [SECURITY.md](SECURITY.md) para más detalles.
 
 ---
 
-## Contribuir y licencia
+## 🤝 Contribuir y licencia
 
 Las contribuciones, reportes de bugs e ideas de mejora son bienvenidas — revisa [CONTRIBUTING.md](CONTRIBUTING.md) y los [Issues abiertos](https://github.com/joseph12n/pala/issues).
 
